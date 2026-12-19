@@ -14,7 +14,7 @@
 
 use std::collections::HashSet;
 
-use anyhow::{anyhow, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use enex_ecs::{Entity, World};
 use glam::{Mat4, Quat, Vec3};
 use uuid::Uuid;
@@ -34,6 +34,8 @@ pub use serialization::SCENE_FORMAT_VERSION;
 
 // Модуль отвечает за чтение и запись файлов сцен.
 mod file_io;
+
+pub use file_io::{MAX_SCENE_FILE_SIZE_BYTES, SCENE_FILE_EXTENSION};
 
 // ============================================================================
 // SCENE OBJECT
