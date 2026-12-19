@@ -296,12 +296,7 @@ struct MipBarrierDesc {
 }
 
 /// Барьер для одного mip-уровня.
-fn mip_barrier(
-    ctx: &VkContext,
-    cmd: vk::CommandBuffer,
-    image: vk::Image,
-    desc: MipBarrierDesc,
-) {
+fn mip_barrier(ctx: &VkContext, cmd: vk::CommandBuffer, image: vk::Image, desc: MipBarrierDesc) {
     let barrier = vk::ImageMemoryBarrier::default()
         .old_layout(desc.old_layout)
         .new_layout(desc.new_layout)
