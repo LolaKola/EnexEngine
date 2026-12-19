@@ -1,0 +1,21 @@
+[package]
+name = "enex_editor"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "enex-editor"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+ash = { workspace = true }
+winit = { workspace = true }
+egui = "0.36"
+egui-winit = "0.36"
+egui-ash-renderer = "0.13"
+enex_core = { path = "../enex_core" }
+enex_scene = { path = "../enex_scene" }
+enex_rhi_vk = { path = "../enex_rhi_vk" }

@@ -12,6 +12,7 @@ members = [
 
     "games/sandbox",
     "tools/gen_assets",
+    "crates/enex_editor",
 ]
 
 # Общие зависимости для всего воркспейса, чтобы версии не разъезжались
