@@ -419,15 +419,15 @@ mod tests {
         let parent = original.create_object("Parent")?;
         let child = original.create_object("Child")?;
 
-        original
-            .local_transform_mut(parent)
-            .context("Transform родителя отсутствует")?
-            .position = Vec3::new(10.0, 20.0, 30.0);
+        original.set_local_position(
+            parent,
+            Vec3::new(10.0, 20.0, 30.0),
+        )?;
 
-        original
-            .local_transform_mut(child)
-            .context("Transform ребёнка отсутствует")?
-            .position = Vec3::new(1.0, 2.0, 3.0);
+        original.set_local_position(
+            child,
+            Vec3::new(1.0, 2.0, 3.0),
+        )?;
 
         original.set_parent(child, Some(parent))?;
 

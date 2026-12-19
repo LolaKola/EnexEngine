@@ -435,12 +435,65 @@ impl Scene {
         self.world.get_component::<Transform>(object.entity)
     }
 
-    /// Возвращает изменяемый локальный Transform.
-    pub fn local_transform_mut(
+    /// Изменяет Transform через безопасную транзакцию.
+    ///
+    /// Изменения применяются к копии. Если callback вернёт ошибку
+    /// или Transform окажется некорректным, исходные данные сохраняются.
+    pub fn update_transform<F>(
         &mut self,
         object: SceneObject,
-    ) -> Option<&mut Transform> {
-        self.world.get_component_mut::<Transform>(object.entity)
+        update: F,
+    ) -> Result<()>
+    where
+        F: FnOnce(&mut Transform) -> Result<()>,
+    {
+        ensure!(
+            self.contains(object),
+            "Нельзя изменить Transform несуществующего объекта"
+        );
+
+        let mut candidate = *self
+            .local_transform(object)
+            .context("У объекта отсутствует компонент Transform")?;
+
+        update(&mut candidate)
+            .context("Не удалось применить изменение Transform")?;
+
+        candidate.validate()?;
+        self.set_local_transform(object, candidate)
+    }
+
+    /// Безопасно изменяет локальную позицию объекта.
+    pub fn set_local_position(
+        &mut self,
+        object: SceneObject,
+        position: Vec3,
+    ) -> Result<()> {
+        self.update_transform(object, |transform| {
+            transform.try_set_position(position)
+        })
+    }
+
+    /// Безопасно изменяет локальное вращение объекта.
+    pub fn set_local_rotation(
+        &mut self,
+        object: SceneObject,
+        rotation: Quat,
+    ) -> Result<()> {
+        self.update_transform(object, |transform| {
+            transform.try_set_rotation(rotation)
+        })
+    }
+
+    /// Безопасно изменяет локальный масштаб объекта.
+    pub fn set_local_scale(
+        &mut self,
+        object: SceneObject,
+        scale: Vec3,
+    ) -> Result<()> {
+        self.update_transform(object, |transform| {
+            transform.try_set_scale(scale)
+        })
     }
 
     /// Полностью заменяет локальный Transform объекта.
@@ -750,12 +803,11 @@ mod tests {
         let mut scene = Scene::new("Transform Test");
         let object = scene.create_object("Object")?;
 
-        let transform = scene
-            .local_transform_mut(object)
-            .context("Transform отсутствует")?;
-
-        transform.position = Vec3::new(10.0, 20.0, 30.0);
-        transform.scale = Vec3::splat(2.0);
+        scene.update_transform(object, |transform| {
+            transform.try_set_position(Vec3::new(10.0, 20.0, 30.0))?;
+            transform.try_set_scale(Vec3::splat(2.0))?;
+            Ok(())
+        })?;
 
         let updated = scene
             .local_transform(object)
