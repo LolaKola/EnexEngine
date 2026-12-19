@@ -5,6 +5,9 @@
 # Отладочные символы (Windows)
 **/*.pdb
 
+# Lock-файл Cargo не хранится в репозитории
+/Cargo.lock
+
 # Резервные копии lock-файла
 Cargo.lock.bak
 
