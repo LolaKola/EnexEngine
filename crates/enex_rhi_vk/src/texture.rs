@@ -147,7 +147,7 @@ impl Texture {
                     cmd,
                     image,
                     MipBarrierDesc {
-                        mip: mip,
+                        mip,
                         old_layout: vk::ImageLayout::UNDEFINED,
                         new_layout: vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                         src_access: vk::AccessFlags::empty(),
