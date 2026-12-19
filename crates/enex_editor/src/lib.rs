@@ -654,11 +654,11 @@ impl EditorRuntime {
             let delta = ui.input(|input| input.pointer.delta());
             match self.viewport_tool {
                 ViewportTool::Select => {
-                    // Направление орбиты совпадает с движением мыши:
-                    // вправо — камера вращается вправо, вверх — камера поднимается.
-                    self.viewport_camera.yaw += delta.x * 0.008;
+                    // Инвертируем вращение орбиты: камера следует за направлением перетаскивания.
+                    // Движение мыши вправо/вверх вращает обзор в соответствующую сторону.
+                    self.viewport_camera.yaw -= delta.x * 0.008;
                     self.viewport_camera.pitch =
-                        (self.viewport_camera.pitch - delta.y * 0.008).clamp(-1.45, 1.45);
+                        (self.viewport_camera.pitch + delta.y * 0.008).clamp(-1.45, 1.45);
                 }
                 ViewportTool::Move | ViewportTool::Rotate | ViewportTool::Scale => {
                     self.apply_viewport_gizmo_delta(delta);
@@ -757,12 +757,23 @@ impl EditorRuntime {
             match tool {
                 ViewportTool::Select => {}
                 ViewportTool::Move => {
-                    transform.position.x += delta.x * 0.01;
-                    transform.position.y -= delta.y * 0.01;
+                    // Перемещаем объект в экранной плоскости относительно ориентации камеры.
+                    // Поэтому движение мыши вправо/вверх всегда двигает объект туда же на экране.
+                    let camera_direction = Vec3::new(
+                        self.viewport_camera.yaw.cos() * self.viewport_camera.pitch.cos(),
+                        self.viewport_camera.pitch.sin(),
+                        self.viewport_camera.yaw.sin() * self.viewport_camera.pitch.cos(),
+                    );
+                    let camera_forward = -camera_direction;
+                    let camera_right = camera_forward.cross(Vec3::Y).normalize();
+                    let camera_up = camera_right.cross(camera_forward).normalize();
+                    transform.position +=
+                        (camera_right * delta.x - camera_up * delta.y) * 0.01;
                 }
                 ViewportTool::Rotate => {
-                    let rotation = enex_core::glam::Quat::from_rotation_y(delta.x * 0.01)
-                        * enex_core::glam::Quat::from_rotation_x(delta.y * 0.01);
+                    // Вращение следует за направлением перетаскивания мыши.
+                    let rotation = enex_core::glam::Quat::from_rotation_y(-delta.x * 0.01)
+                        * enex_core::glam::Quat::from_rotation_x(-delta.y * 0.01);
                     transform.rotation = (rotation * transform.rotation).normalize();
                 }
                 ViewportTool::Scale => {
