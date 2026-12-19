@@ -295,20 +295,31 @@ impl EditorRuntime {
         let raw_input = self.egui_winit.take_egui_input(window);
         let egui_context = self.egui_context.clone();
         // UI closure получает эксклюзивный доступ к EditorRuntime без активного borrow context.
-        let output = egui_context.run_ui(raw_input, |ui| self.draw_ui(ui));
+        let mut output = egui_context.run_ui(raw_input, |ui| self.draw_ui(ui));
         self.egui_winit
             .handle_platform_output(window, output.platform_output);
 
         // После построения UI повторно берём Vulkan context для записи команд кадра.
         let context = self.context.as_ref().context("Vulkan context отсутствует")?;
         let renderer = self.renderer.as_mut().context("Egui renderer отсутствует")?;
-        for (texture_id, deltas) in &output.textures_delta.set {
-            for delta in deltas {
-                renderer
-                    .set_texture(context.queue, context.transfer_pool, *texture_id, delta)
-                    .context("Не удалось обновить текстуру egui")?;
+        // Сохраняем список удаления отдельно: TexturesDelta в egui 0.36
+        // проверяет в Drop, что интеграция явно обработала все накопленные изменения.
+        let textures_to_free = output.textures_delta.free.clone();
+        let texture_update_result = (|| -> Result<()> {
+            for (texture_id, deltas) in &output.textures_delta.set {
+                for delta in deltas {
+                    renderer
+                        .set_texture(context.queue, context.transfer_pool, *texture_id, delta)
+                        .context("Не удалось обновить текстуру egui")?;
+                }
             }
-        }
+            Ok(())
+        })();
+
+        // Отмечаем set/free delta обработанными даже при ошибке Vulkan upload,
+        // чтобы Drop не заменил исходную ошибку дополнительным panic.
+        output.textures_delta.clear();
+        texture_update_result?;
 
         let primitives = egui_context.tessellate(output.shapes, output.pixels_per_point);
         let swapchain = self.swapchain.as_mut().context("Swapchain отсутствует")?;
@@ -411,7 +422,7 @@ impl EditorRuntime {
         }
 
         swapchain.end_frame(context)?;
-        self.textures_to_free[frame_index].extend(output.textures_delta.free.iter().copied());
+        self.textures_to_free[frame_index].extend(textures_to_free);
         Ok(())
     }
 
@@ -823,6 +834,13 @@ impl EditorRuntime {
         }
         self.swapchain.take();
         self.context.take();
+    }
+}
+
+// Гарантируем освобождение GPU-ресурсов и при panic/раннем выходе из event loop.
+impl Drop for EditorRuntime {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 
