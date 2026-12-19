@@ -11,5 +11,6 @@ glam = { workspace = true }
 uuid = { workspace = true }
 serde = { workspace = true }
 ron = { workspace = true }
+tempfile = { workspace = true }
 
 enex_ecs = { path = "../enex_ecs" }
