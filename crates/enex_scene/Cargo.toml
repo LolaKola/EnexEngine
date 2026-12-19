@@ -1,0 +1,15 @@
+[package]
+name = "enex_scene"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+glam = { workspace = true }
+uuid = { workspace = true }
+serde = { workspace = true }
+ron = { workspace = true }
+
+enex_ecs = { path = "../enex_ecs" }

@@ -3,14 +3,15 @@ resolver = "2"
 members = [
     "crates/enex_core",
     "crates/enex_platform",
+    "crates/enex_ecs",
+    "crates/enex_scene",
     "crates/enex_rhi",
     "crates/enex_rhi_vk",
     "crates/enex_shaders",
     "crates/enex_render",
-    
+
     "games/sandbox",
     "tools/gen_assets",
-    # Остальные крейты пока пустые — добавим позже по мере заполнения
 ]
 
 # Общие зависимости для всего воркспейса, чтобы версии не разъезжались
@@ -22,13 +23,17 @@ license = "MIT"
 
 # Централизованные версии зависимостей
 [workspace.dependencies]
+ash = "0.38"
+winit = "0.30"
+glam = "0.30"
+anyhow = "1"
+uuid = { version = "1", features = ["v4"] }
+serde = { version = "1", features = ["derive"] }
+ron = "0.12"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 thiserror = "2"
-glam = "0.30"
-winit = "0.30"
 raw-window-handle = "0.6"
-ash = "0.38"
 gpu-allocator = "0.27"
 image = "0.25"
 
