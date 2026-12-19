@@ -54,10 +54,10 @@ impl Buffer {
     /// Освобождение. Вызывать ДО уничтожения аллокатора и VkContext.
     pub fn destroy(&mut self, ctx: &VkContext, allocator: &mut Allocator) {
         unsafe { ctx.device.destroy_buffer(self.handle, None) };
-        if let Some(alloc) = self.allocation.take() {
-            if let Err(e) = allocator.free(alloc) {
-                enex_core::error!("Не удалось освободить память буфера: {e}");
-            }
+        if let Some(alloc) = self.allocation.take()
+            && let Err(e) = allocator.free(alloc)
+        {
+            enex_core::error!("Не удалось освободить память буфера: {e}");
         }
     }
 }
