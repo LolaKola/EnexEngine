@@ -3,7 +3,8 @@
 
 use anyhow::{Context, Result};
 use ash::vk;
-use egui::{Context as EguiContext, DragValue, EulerRot, ViewportId};
+use egui::{Context as EguiContext, DragValue, ViewportId};
+use enex_core::glam::EulerRot;
 use egui_ash_renderer::{DynamicRendering, Options as RendererOptions, RenderMode, Renderer};
 use enex_scene::{Scene, SceneObject};
 use enex_rhi_vk::{FRAMES_IN_FLIGHT, Swapchain, VkContext};
@@ -248,15 +249,17 @@ impl EditorRuntime {
             .handle_platform_output(window, output.platform_output);
 
         let renderer = self.renderer.as_mut().context("Egui renderer отсутствует")?;
-        for (texture_id, delta) in &output.textures_delta.set {
-            renderer
-                .set_texture(
-                    context.queue,
-                    context.transfer_pool,
-                    *texture_id,
-                    delta,
-                )
-                .context("Не удалось обновить текстуру egui")?;
+        for (texture_id, deltas) in &output.textures_delta.set {
+            for delta in deltas {
+                renderer
+                    .set_texture(
+                        context.queue,
+                        context.transfer_pool,
+                        *texture_id,
+                        delta,
+                    )
+                    .context("Не удалось обновить текстуру egui")?;
+            }
         }
 
         let primitives = egui_context.tessellate(output.shapes, output.pixels_per_point);
