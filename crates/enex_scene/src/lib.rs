@@ -116,6 +116,35 @@ impl Transform {
         Self::default()
     }
 
+    /// Проверяет числовую корректность Transform перед применением.
+    ///
+    /// Запрещаем NaN, Infinity и нулевой Quaternion, чтобы матрицы
+    /// преобразования не распространяли некорректные значения по сцене.
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.position.is_finite(),
+            "Transform.position содержит NaN или Infinity"
+        );
+        ensure!(
+            self.scale.is_finite(),
+            "Transform.scale содержит NaN или Infinity"
+        );
+        ensure!(
+            self.rotation.is_finite(),
+            "Transform.rotation содержит NaN или Infinity"
+        );
+
+        let rotation_length_squared = self.rotation.length_squared();
+
+        ensure!(
+            rotation_length_squared.is_finite()
+                && rotation_length_squared > 1.0e-12,
+            "Transform.rotation не может быть нулевым Quaternion"
+        );
+
+        Ok(())
+    }
+
     /// Создаёт матрицу локального преобразования.
     pub fn local_matrix(&self) -> Mat4 {
         Mat4::from_scale_rotation_translation(
@@ -125,17 +154,62 @@ impl Transform {
         )
     }
 
+    /// Устанавливает локальное положение без принятия NaN и Infinity.
+    pub fn try_set_position(&mut self, position: Vec3) -> Result<()> {
+        ensure!(
+            position.is_finite(),
+            "Position содержит NaN или Infinity"
+        );
+
+        self.position = position;
+        Ok(())
+    }
+
+    /// Устанавливает нормализованное локальное вращение.
+    pub fn try_set_rotation(&mut self, rotation: Quat) -> Result<()> {
+        ensure!(
+            rotation.is_finite(),
+            "Rotation содержит NaN или Infinity"
+        );
+
+        let length_squared = rotation.length_squared();
+        ensure!(
+            length_squared.is_finite() && length_squared > 1.0e-12,
+            "Rotation не может быть нулевым Quaternion"
+        );
+
+        self.rotation = rotation.normalize();
+        Ok(())
+    }
+
+    /// Устанавливает локальный масштаб без принятия NaN и Infinity.
+    pub fn try_set_scale(&mut self, scale: Vec3) -> Result<()> {
+        ensure!(
+            scale.is_finite(),
+            "Scale содержит NaN или Infinity"
+        );
+
+        self.scale = scale;
+        Ok(())
+    }
+
     /// Устанавливает локальное положение.
+    ///
+    /// Для данных, поступающих извне, используйте try_set_position.
     pub fn set_position(&mut self, position: Vec3) {
         self.position = position;
     }
 
     /// Устанавливает локальное вращение.
+    ///
+    /// Для данных, поступающих извне, используйте try_set_rotation.
     pub fn set_rotation(&mut self, rotation: Quat) {
         self.rotation = rotation.normalize();
     }
 
     /// Устанавливает локальный масштаб.
+    ///
+    /// Для данных, поступающих извне, используйте try_set_scale.
     pub fn set_scale(&mut self, scale: Vec3) {
         self.scale = scale;
     }
@@ -380,6 +454,10 @@ impl Scene {
             "Нельзя изменить Transform несуществующего объекта"
         );
 
+        // Проверяем новые данные до получения изменяемой ссылки:
+        // при ошибке старый Transform остаётся нетронутым.
+        transform.validate()?;
+
         let current = self
             .world
             .get_component_mut::<Transform>(object.entity)
@@ -490,15 +568,15 @@ impl Scene {
             }
         }
 
-        // Сначала удаляем старую связь.
-        self.world.remove_component::<Parent>(child.entity);
-
-        // Затем создаём новую, если она задана.
+        // Заменяем связь напрямую: если вставка завершится ошибкой,
+        // существующий Parent не будет предварительно потерян.
         if let Some(parent_object) = parent {
             self.world.insert_component(
                 child.entity,
                 Parent(parent_object.entity),
             )?;
+        } else {
+            self.world.remove_component::<Parent>(child.entity);
         }
 
         Ok(())
@@ -608,6 +686,61 @@ mod tests {
         scene.rename_object(object, "New Name")?;
 
         assert_eq!(scene.object_name(object), Some("New Name"));
+
+        Ok(())
+    }
+
+    #[test]
+    fn transform_validation_rejects_non_finite_values() -> Result<()> {
+        let mut transform = Transform::default();
+
+        assert!(transform.try_set_position(Vec3::new(f32::NAN, 0.0, 0.0)).is_err());
+        assert!(transform.try_set_scale(Vec3::new(1.0, f32::INFINITY, 1.0)).is_err());
+        assert!(transform.try_set_rotation(Quat::from_xyzw(0.0, 0.0, 0.0, 0.0)).is_err());
+
+        transform.try_set_position(Vec3::new(1.0, 2.0, 3.0))?;
+        transform.try_set_rotation(Quat::from_rotation_y(1.0))?;
+        transform.try_set_scale(Vec3::splat(2.0))?;
+        transform.validate()?;
+
+        Ok(())
+    }
+
+    #[test]
+    fn set_local_transform_rejects_invalid_data_without_mutation() -> Result<()> {
+        let mut scene = Scene::new("Transform Validation");
+        let object = scene.create_object("Object")?;
+        let original = *scene
+            .local_transform(object)
+            .context("Исходный Transform отсутствует")?;
+
+        let invalid = Transform {
+            position: Vec3::new(f32::NAN, 0.0, 0.0),
+            ..original
+        };
+
+        assert!(scene.set_local_transform(object, invalid).is_err());
+        assert_eq!(
+            scene.local_transform(object),
+            Some(&original)
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn failed_parent_change_preserves_existing_parent() -> Result<()> {
+        let mut scene = Scene::new("Transactional Parent");
+        let root = scene.create_object("Root")?;
+        let child = scene.create_object("Child")?;
+        let grandchild = scene.create_object("Grandchild")?;
+
+        scene.set_parent(child, Some(root))?;
+        scene.set_parent(grandchild, Some(child))?;
+
+        assert!(scene.set_parent(root, Some(grandchild)).is_err());
+        assert_eq!(scene.parent(child), Some(root));
+        assert_eq!(scene.parent(grandchild), Some(child));
 
         Ok(())
     }
