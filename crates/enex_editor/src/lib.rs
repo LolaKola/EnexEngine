@@ -6,13 +6,18 @@ use ash::vk;
 use egui::{Context as EguiContext, DragValue, ViewportId};
 use enex_core::glam::{EulerRot, Mat4, Vec3, Vec4};
 use egui_ash_renderer::{DynamicRendering, Options as RendererOptions, RenderMode, Renderer};
-use enex_rhi_vk::{FRAMES_IN_FLIGHT, Swapchain, VkContext};
+use enex_rhi_vk::{
+    create_allocator, upload_buffer, Allocator, Buffer, DepthBuffer, GraphicsPipeline,
+    GraphicsPipelineDesc, FRAMES_IN_FLIGHT, Swapchain, VkContext,
+};
 use enex_scene::{Scene, SceneObject};
 use egui_winit::State as EguiWinitState;
 use std::{
     collections::HashSet,
     fs,
+    mem::size_of_val,
     path::PathBuf,
+    slice,
 };
 use winit::{
     application::ApplicationHandler,
@@ -163,6 +168,14 @@ struct EditorRuntime {
     context: Option<VkContext>,
     swapchain: Option<Swapchain>,
     renderer: Option<Renderer<egui_ash_renderer::allocator::DefaultAllocator>>,
+    // GPU-ресурсы 3D-сцены уничтожаются до allocator и Vulkan device.
+    allocator: Option<Allocator>,
+    mesh_vertex_buffer: Option<Buffer>,
+    mesh_index_buffer: Option<Buffer>,
+    mesh_index_count: u32,
+    mesh_pipeline: Option<GraphicsPipeline>,
+    depth_buffers: Vec<DepthBuffer>,
+    viewport_rect: Option<egui::Rect>,
     egui_context: EguiContext,
     egui_winit: EguiWinitState,
     scene: Scene,
@@ -238,6 +251,35 @@ impl EditorRuntime {
             }
         };
 
+        // Создаём GPU allocator, индексированную геометрию куба и depth targets.
+        let mut allocator = create_allocator(&context)?;
+        let vertices = cube_mesh_vertices();
+        let indices = cube_mesh_indices();
+        let vertex_buffer = upload_buffer(
+            &context,
+            &mut allocator,
+            "editor cube vertices",
+            bytes_of_slice(&vertices),
+            vk::BufferUsageFlags::VERTEX_BUFFER,
+        )?;
+        let index_buffer = upload_buffer(
+            &context,
+            &mut allocator,
+            "editor cube indices",
+            bytes_of_slice(&indices),
+            vk::BufferUsageFlags::INDEX_BUFFER,
+        )?;
+        let mesh_pipeline = create_mesh_pipeline(&context, swapchain.format)?;
+        let mut depth_buffers = Vec::with_capacity(swapchain.images.len());
+        for _ in &swapchain.images {
+            depth_buffers.push(DepthBuffer::new(
+                &context,
+                &mut allocator,
+                swapchain.extent.width,
+                swapchain.extent.height,
+            )?);
+        }
+
         let textures_to_free = (0..FRAMES_IN_FLIGHT)
             .map(|_| HashSet::new())
             .collect();
@@ -246,6 +288,13 @@ impl EditorRuntime {
             context: Some(context),
             swapchain: Some(swapchain),
             renderer: Some(renderer),
+            allocator: Some(allocator),
+            mesh_vertex_buffer: Some(vertex_buffer),
+            mesh_index_buffer: Some(index_buffer),
+            mesh_index_count: indices.len() as u32,
+            mesh_pipeline: Some(mesh_pipeline),
+            depth_buffers,
+            viewport_rect: None,
             egui_context,
             egui_winit,
             scene,
