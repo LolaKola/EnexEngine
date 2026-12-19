@@ -600,8 +600,7 @@ impl EditorRuntime {
             // Каждый объект получает собственную MVP-матрицу через push constants.
             for model in &model_matrices {
                 let mvp = (view_projection * *model).to_cols_array();
-                let mvp_bytes =
-                    slice::from_raw_parts(mvp.as_ptr().cast::<u8>(), size_of_val(&mvp));
+                let mvp_bytes = slice::from_raw_parts(mvp.as_ptr().cast::<u8>(), size_of_val(&mvp));
                 context.device.cmd_push_constants(
                     command_buffer,
                     mesh_pipeline.layout,
@@ -1162,9 +1161,15 @@ fn create_mesh_pipeline(ctx: &VkContext, color_format: vk::Format) -> Result<Gra
 fn vector3_control(ui: &mut egui::Ui, value: &mut Vec3) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        changed |= ui.add(DragValue::new(&mut value.x).speed(0.1).prefix("X ")).changed();
-        changed |= ui.add(DragValue::new(&mut value.y).speed(0.1).prefix("Y ")).changed();
-        changed |= ui.add(DragValue::new(&mut value.z).speed(0.1).prefix("Z ")).changed();
+        changed |= ui
+            .add(DragValue::new(&mut value.x).speed(0.1).prefix("X "))
+            .changed();
+        changed |= ui
+            .add(DragValue::new(&mut value.y).speed(0.1).prefix("Y "))
+            .changed();
+        changed |= ui
+            .add(DragValue::new(&mut value.z).speed(0.1).prefix("Z "))
+            .changed();
     });
     changed
 }
@@ -1172,9 +1177,15 @@ fn vector3_control(ui: &mut egui::Ui, value: &mut Vec3) -> bool {
 fn vector3_array_control(ui: &mut egui::Ui, value: &mut [f32; 3]) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        changed |= ui.add(DragValue::new(&mut value[0]).speed(0.5).prefix("X ")).changed();
-        changed |= ui.add(DragValue::new(&mut value[1]).speed(0.5).prefix("Y ")).changed();
-        changed |= ui.add(DragValue::new(&mut value[2]).speed(0.5).prefix("Z ")).changed();
+        changed |= ui
+            .add(DragValue::new(&mut value[0]).speed(0.5).prefix("X "))
+            .changed();
+        changed |= ui
+            .add(DragValue::new(&mut value[1]).speed(0.5).prefix("Y "))
+            .changed();
+        changed |= ui
+            .add(DragValue::new(&mut value[2]).speed(0.5).prefix("Z "))
+            .changed();
     });
     changed
 }
