@@ -820,6 +820,44 @@ mod tests {
     }
 
     #[test]
+    fn update_transform_rejects_invalid_values_without_mutation() -> Result<()> {
+        let mut scene = Scene::new("Transactional Transform");
+        let object = scene.create_object("Object")?;
+        let original = *scene
+            .local_transform(object)
+            .context("Исходный Transform отсутствует")?;
+
+        let result = scene.update_transform(object, |transform| {
+            transform.position.x = f32::NAN;
+            Ok(())
+        });
+
+        assert!(result.is_err());
+        assert_eq!(scene.local_transform(object), Some(&original));
+
+        Ok(())
+    }
+
+    #[test]
+    fn update_transform_rolls_back_when_callback_fails() -> Result<()> {
+        let mut scene = Scene::new("Transform Callback Rollback");
+        let object = scene.create_object("Object")?;
+        let original = *scene
+            .local_transform(object)
+            .context("Исходный Transform отсутствует")?;
+
+        let result = scene.update_transform(object, |transform| {
+            transform.position = Vec3::new(5.0, 6.0, 7.0);
+            anyhow::bail!("Имитируем ошибку редакторского изменения");
+        });
+
+        assert!(result.is_err());
+        assert_eq!(scene.local_transform(object), Some(&original));
+
+        Ok(())
+    }
+
+    #[test]
     fn parent_child_relationship_works() -> Result<()> {
         let mut scene = Scene::new("Hierarchy Test");
 
@@ -885,15 +923,14 @@ mod tests {
         let parent = scene.create_object("Parent")?;
         let child = scene.create_object("Child")?;
 
-        scene
-            .local_transform_mut(parent)
-            .context("Transform родителя отсутствует")?
-            .position = Vec3::new(10.0, 0.0, 0.0);
+        // Настраиваем Transform через транзакционный API Scene.
+        scene.update_transform(parent, |transform| {
+            transform.try_set_position(Vec3::new(10.0, 0.0, 0.0))
+        })?;
 
-        scene
-            .local_transform_mut(child)
-            .context("Transform ребёнка отсутствует")?
-            .position = Vec3::new(0.0, 5.0, 0.0);
+        scene.update_transform(child, |transform| {
+            transform.try_set_position(Vec3::new(0.0, 5.0, 0.0))
+        })?;
 
         scene.set_parent(child, Some(parent))?;
 
