@@ -1,15 +1,19 @@
-//! Минимальный редактор Enex Engine на egui + Vulkan.
-//! UI и игровой runtime разделены: редактор владеет исходной Scene.
+//! Редактор Enex Engine: egui-интерфейс и Vulkan presentation.
+//! Исходная Scene принадлежит редактору; игровой runtime создаётся отдельно.
 
 use anyhow::{Context, Result};
 use ash::vk;
 use egui::{Context as EguiContext, DragValue, ViewportId};
-use enex_core::glam::EulerRot;
+use enex_core::glam::{EulerRot, Mat4, Vec3, Vec4};
 use egui_ash_renderer::{DynamicRendering, Options as RendererOptions, RenderMode, Renderer};
-use enex_scene::{Scene, SceneObject};
 use enex_rhi_vk::{FRAMES_IN_FLIGHT, Swapchain, VkContext};
+use enex_scene::{Scene, SceneObject};
 use egui_winit::State as EguiWinitState;
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    fs,
+    path::PathBuf,
+};
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
@@ -85,7 +89,6 @@ impl ApplicationHandler for EditorApplication {
             return;
         };
 
-        // Передаём события egui: мышь, клавиатуру, текстовый ввод и масштабирование.
         let response = runtime.egui_winit.on_window_event(window, &event);
         if response.repaint {
             window.request_redraw();
@@ -118,8 +121,45 @@ impl ApplicationHandler for EditorApplication {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ViewportTool {
+    Select,
+    Move,
+    Rotate,
+    Scale,
+}
+
+impl ViewportTool {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Select => "Select",
+            Self::Move => "Move",
+            Self::Rotate => "Rotate",
+            Self::Scale => "Scale",
+        }
+    }
+}
+
+struct ViewportCamera {
+    yaw: f32,
+    pitch: f32,
+    distance: f32,
+    target: Vec3,
+}
+
+impl Default for ViewportCamera {
+    fn default() -> Self {
+        Self {
+            yaw: -0.75,
+            pitch: 0.35,
+            distance: 6.0,
+            target: Vec3::ZERO,
+        }
+    }
+}
+
 struct EditorRuntime {
-    // Option позволяет явно уничтожить Vulkan-ресурсы в правильном порядке.
+    // GPU-ресурсы уничтожаются вручную в обратном порядке создания.
     context: Option<VkContext>,
     swapchain: Option<Swapchain>,
     renderer: Option<Renderer<egui_ash_renderer::allocator::DefaultAllocator>>,
@@ -127,6 +167,10 @@ struct EditorRuntime {
     egui_winit: EguiWinitState,
     scene: Scene,
     selected: Option<SceneObject>,
+    viewport_camera: ViewportCamera,
+    viewport_tool: ViewportTool,
+    save_path: String,
+    status_message: String,
     resize_pending: bool,
     size: (u32, u32),
     textures_to_free: Vec<HashSet<egui::TextureId>>,
@@ -135,11 +179,11 @@ struct EditorRuntime {
 
 impl EditorRuntime {
     fn new(window: &Window) -> Result<Self> {
-        // Создаём исходную сцену до GPU-ресурсов, чтобы ранняя ошибка не оставляла Vulkan handles.
+        // Создаём сцену до GPU-ресурсов, чтобы ранняя ошибка не оставляла Vulkan handles.
         let mut scene = Scene::new("Main Scene");
         let _camera = scene.create_object("Camera")?;
         let cube = scene.create_object("Cube")?;
-        scene.set_local_position(cube, enex_core::glam::Vec3::ZERO)?;
+        scene.set_local_position(cube, Vec3::ZERO)?;
 
         let context = VkContext::new(
             window,
@@ -169,7 +213,7 @@ impl EditorRuntime {
             None,
         );
 
-        // egui рисуется в тот же Vulkan swapchain, отдельный GPU backend не создаётся.
+        // egui использует тот же Vulkan device и swapchain, отдельный backend не создаётся.
         let renderer = match Renderer::with_default_allocator(
             &context.instance,
             context.physical_device,
@@ -188,17 +232,15 @@ impl EditorRuntime {
         ) {
             Ok(renderer) => renderer,
             Err(error) => {
-                // Swapchain уничтожается до VkContext, так как использует его device.
                 let mut swapchain = swapchain;
                 swapchain.destroy(&context);
                 return Err(error).context("Не удалось создать egui Vulkan renderer");
             }
         };
 
-        let mut textures_to_free = Vec::with_capacity(FRAMES_IN_FLIGHT);
-        for _ in 0..FRAMES_IN_FLIGHT {
-            textures_to_free.push(HashSet::new());
-        }
+        let textures_to_free = (0..FRAMES_IN_FLIGHT)
+            .map(|_| HashSet::new())
+            .collect();
 
         Ok(Self {
             context: Some(context),
@@ -208,6 +250,10 @@ impl EditorRuntime {
             egui_winit,
             scene,
             selected: Some(cube),
+            viewport_camera: ViewportCamera::default(),
+            viewport_tool: ViewportTool::Select,
+            save_path: "assets/scenes/main_scene.ron".to_owned(),
+            status_message: "Готово".to_owned(),
             resize_pending: false,
             size: (size.width.max(1), size.height.max(1)),
             textures_to_free,
@@ -247,7 +293,8 @@ impl EditorRuntime {
 
         let raw_input = self.egui_winit.take_egui_input(window);
         let egui_context = self.egui_context.clone();
-        let output = egui_context.run(raw_input, |ctx| self.draw_ui(ctx));
+        // В egui 0.36 панели строятся внутри корневого Ui, а не Context.
+        let output = egui_context.run_ui(raw_input, |ui| self.draw_ui(ui));
         self.egui_winit
             .handle_platform_output(window, output.platform_output);
 
@@ -255,18 +302,12 @@ impl EditorRuntime {
         for (texture_id, deltas) in &output.textures_delta.set {
             for delta in deltas {
                 renderer
-                    .set_texture(
-                        context.queue,
-                        context.transfer_pool,
-                        *texture_id,
-                        delta,
-                    )
+                    .set_texture(context.queue, context.transfer_pool, *texture_id, delta)
                     .context("Не удалось обновить текстуру egui")?;
             }
         }
 
         let primitives = egui_context.tessellate(output.shapes, output.pixels_per_point);
-
         let swapchain = self.swapchain.as_mut().context("Swapchain отсутствует")?;
         if !swapchain.begin_frame(context)? {
             window.request_redraw();
@@ -274,7 +315,7 @@ impl EditorRuntime {
         }
 
         let frame_index = swapchain.frame_index();
-        // Освобождаем текстуры только после fence завершившегося кадра этого слота.
+        // Освобождаем текстуры только после завершения fence соответствующего кадра.
         for texture_id in self.textures_to_free[frame_index].drain() {
             renderer
                 .free_texture(texture_id)
@@ -368,12 +409,11 @@ impl EditorRuntime {
 
         swapchain.end_frame(context)?;
         self.textures_to_free[frame_index].extend(output.textures_delta.free.iter().copied());
-
         Ok(())
     }
 
-    fn draw_ui(&mut self, ctx: &EguiContext) {
-        egui::TopBottomPanel::top("editor_toolbar").show(ctx, |ui| {
+    fn draw_ui(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("editor_toolbar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("ENEX");
                 ui.separator();
@@ -381,114 +421,350 @@ impl EditorRuntime {
                 ui.label("Edit");
                 ui.label("Window");
                 ui.separator();
-                ui.label("Scene: Main Scene");
+                ui.label(format!("Scene: {}", self.scene.name()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label("● EDIT MODE");
                 });
             });
         });
 
-        egui::SidePanel::left("hierarchy_panel")
-            .default_width(260.0)
-            .min_width(190.0)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.heading("Hierarchy");
-                    if ui.button("+").on_hover_text("Создать объект").clicked() {
-                        if let Ok(object) = self.scene.create_object("GameObject") {
-                            self.selected = Some(object);
-                        }
-                    }
-                });
-                ui.separator();
-                let roots = self.scene.root_objects();
-                for object in roots {
-                    self.draw_hierarchy_item(ui, object, 0);
-                }
-            });
-
-        egui::SidePanel::right("inspector_panel")
-            .default_width(320.0)
-            .min_width(240.0)
-            .show(ctx, |ui| {
-                ui.heading("Inspector");
-                ui.separator();
-
-                let Some(object) = self.selected.filter(|object| self.scene.contains(*object)) else {
-                    ui.label("Выберите объект в Hierarchy");
-                    return;
-                };
-
-                let mut name = self.scene.object_name(object).unwrap_or("GameObject").to_owned();
-                if ui.text_edit_singleline(&mut name).changed() {
-                    if let Err(error) = self.scene.rename_object(object, name) {
-                        enex_core::error!("Не удалось переименовать объект: {error:#}");
-                    }
-                }
-
-                ui.separator();
-                if let Some(current) = self.scene.local_transform(object).copied() {
-                    let mut transform = current;
-                    let mut changed = false;
-
-                    ui.collapsing("Transform", |ui| {
-                        ui.label("Position");
-                        changed |= vector3_control(ui, &mut transform.position);
-                        ui.add_space(4.0);
-
-                        ui.label("Rotation (degrees)");
-                        let (mut x, mut y, mut z) = transform.rotation.to_euler(EulerRot::XYZ);
-                        let mut rotation = [x.to_degrees(), y.to_degrees(), z.to_degrees()];
-                        let rotation_changed = vector3_array_control(ui, &mut rotation);
-                        if rotation_changed {
-                            x = rotation[0].to_radians();
-                            y = rotation[1].to_radians();
-                            z = rotation[2].to_radians();
-                            transform.rotation = enex_core::glam::Quat::from_euler(EulerRot::XYZ, x, y, z);
-                            changed = true;
-                        }
-
-                        ui.add_space(4.0);
-                        ui.label("Scale");
-                        changed |= vector3_control(ui, &mut transform.scale);
-                    });
-
-                    if changed {
-                        if let Err(error) = self.scene.set_local_transform(object, transform) {
-                            enex_core::error!("Некорректный Transform: {error:#}");
-                        }
-                    }
-                }
-            });
-
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(18.0);
-                ui.heading("Scene Viewport");
-                ui.label("Vulkan Viewport будет подключён следующим шагом.");
-                ui.add_space(12.0);
-                ui.label("Сейчас здесь рабочая область редактора.");
-            });
-        });
-
-        egui::TopBottomPanel::bottom("editor_status")
-            .exact_height(24.0)
-            .show(ctx, |ui| {
+        egui::Panel::bottom("editor_status")
+            .exact_size(26.0)
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(format!("Objects: {}", self.scene.object_count()));
                     ui.separator();
                     ui.label(format!("Scene format: v{}", enex_scene::SCENE_FORMAT_VERSION));
+                    ui.separator();
+                    ui.label(&self.status_message);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label("Enex Engine 0.1.0");
                     });
                 });
             });
+
+        egui::Panel::left("hierarchy_panel")
+            .default_size(250.0)
+            .min_size(190.0)
+            .resizable(true)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading("Hierarchy");
+                    if ui.button("+").on_hover_text("Создать объект").clicked() {
+                        match self.scene.create_object("GameObject") {
+                            Ok(object) => {
+                                self.selected = Some(object);
+                                self.status_message = "Создан GameObject".to_owned();
+                            }
+                            Err(error) => {
+                                self.status_message = format!("Ошибка создания: {error:#}");
+                            }
+                        }
+                    }
+                });
+                ui.separator();
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let roots = self.scene.root_objects();
+                    for object in roots {
+                        self.draw_hierarchy_item(ui, object, 0);
+                    }
+                });
+            });
+
+        egui::Panel::right("inspector_panel")
+            .default_size(320.0)
+            .min_size(240.0)
+            .resizable(true)
+            .show(ui, |ui| {
+                self.draw_inspector(ui);
+            });
+
+        egui::CentralPanel::default().show_inside(ui, |ui| {
+            self.draw_viewport_toolbar(ui);
+            ui.separator();
+            self.draw_viewport(ui);
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Scene file:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.save_path)
+                        .desired_width(260.0)
+                        .hint_text("assets/scenes/main_scene.ron"),
+                );
+                if ui.button("Save Scene").clicked() {
+                    self.save_scene();
+                }
+            });
+        });
+    }
+
+    fn draw_inspector(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Inspector");
+        ui.separator();
+
+        let Some(object) = self.selected.filter(|object| self.scene.contains(*object)) else {
+            ui.label("Выберите объект в Hierarchy");
+            return;
+        };
+
+        let mut name = self.scene.object_name(object).unwrap_or("GameObject").to_owned();
+        if ui.text_edit_singleline(&mut name).changed() {
+            if let Err(error) = self.scene.rename_object(object, name) {
+                self.status_message = format!("Ошибка имени: {error:#}");
+            }
+        }
+
+        ui.separator();
+        if let Some(current) = self.scene.local_transform(object).copied() {
+            let mut transform = current;
+            let mut changed = false;
+
+            ui.collapsing("Transform", |ui| {
+                ui.label("Position");
+                changed |= vector3_control(ui, &mut transform.position);
+                ui.add_space(4.0);
+
+                ui.label("Rotation (degrees)");
+                let (x, y, z) = transform.rotation.to_euler(EulerRot::XYZ);
+                let mut rotation = [x.to_degrees(), y.to_degrees(), z.to_degrees()];
+                if vector3_array_control(ui, &mut rotation) {
+                    transform.rotation = enex_core::glam::Quat::from_euler(
+                        EulerRot::XYZ,
+                        rotation[0].to_radians(),
+                        rotation[1].to_radians(),
+                        rotation[2].to_radians(),
+                    );
+                    changed = true;
+                }
+
+                ui.add_space(4.0);
+                ui.label("Scale");
+                changed |= vector3_control(ui, &mut transform.scale);
+            });
+
+            if changed {
+                if let Err(error) = self.scene.set_local_transform(object, transform) {
+                    self.status_message = format!("Некорректный Transform: {error:#}");
+                }
+            }
+        }
+    }
+
+    fn draw_viewport_toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.heading("Scene Viewport");
+            ui.separator();
+            for tool in [
+                ViewportTool::Select,
+                ViewportTool::Move,
+                ViewportTool::Rotate,
+                ViewportTool::Scale,
+            ] {
+                let selected = self.viewport_tool == tool;
+                if ui.selectable_label(selected, tool.label()).clicked() {
+                    self.viewport_tool = tool;
+                }
+            }
+            ui.separator();
+            if ui.button("Frame Selected").clicked() {
+                if let Some(object) = self.selected {
+                    if let Ok(matrix) = self.scene.world_matrix(object) {
+                        self.viewport_camera.target = matrix.transform_point3(Vec3::ZERO);
+                    }
+                }
+            }
+        });
+    }
+
+    fn draw_viewport(&mut self, ui: &mut egui::Ui) {
+        let available = ui.available_size().max(egui::vec2(100.0, 100.0));
+        let (rect, response) = ui.allocate_exact_size(available, egui::Sense::click_and_drag());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 0.0, egui::Color32::from_rgb(24, 28, 36));
+
+        let aspect = (rect.width() / rect.height()).max(0.1);
+        let camera_direction = Vec3::new(
+            self.viewport_camera.yaw.cos() * self.viewport_camera.pitch.cos(),
+            self.viewport_camera.pitch.sin(),
+            self.viewport_camera.yaw.sin() * self.viewport_camera.pitch.cos(),
+        );
+        let camera_position =
+            self.viewport_camera.target + camera_direction * self.viewport_camera.distance;
+        let view = Mat4::look_at_rh(camera_position, self.viewport_camera.target, Vec3::Y);
+        let projection = Mat4::perspective_rh(45.0_f32.to_radians(), aspect, 0.05, 500.0);
+        let view_projection = projection * view;
+
+        // Сетка и мировые оси помогают ориентироваться в пространстве.
+        for coordinate in -10..=10 {
+            let value = coordinate as f32;
+            let color = if coordinate == 0 {
+                egui::Color32::from_gray(95)
+            } else {
+                egui::Color32::from_gray(52)
+            };
+            if let (Some(a), Some(b)) = (
+                project_point(view_projection, Vec3::new(value, 0.0, -10.0), rect),
+                project_point(view_projection, Vec3::new(value, 0.0, 10.0), rect),
+            ) {
+                painter.line_segment([a, b], egui::Stroke::new(1.0, color));
+            }
+            if let (Some(a), Some(b)) = (
+                project_point(view_projection, Vec3::new(-10.0, 0.0, value), rect),
+                project_point(view_projection, Vec3::new(10.0, 0.0, value), rect),
+            ) {
+                painter.line_segment([a, b], egui::Stroke::new(1.0, color));
+            }
+        }
+
+        let roots = self.scene.root_objects();
+        for object in roots {
+            self.paint_scene_object(&painter, view_projection, rect, object);
+        }
+
+        if let Some(object) = self.selected.filter(|object| self.scene.contains(*object)) {
+            if let Ok(world) = self.scene.world_matrix(object) {
+                let origin = world.transform_point3(Vec3::ZERO);
+                self.paint_gizmo(&painter, view_projection, rect, origin);
+            }
+        }
+
+        if response.hovered() {
+            let scroll = ui.input(|input| input.smooth_scroll_delta.y);
+            if scroll.abs() > 0.0 {
+                self.viewport_camera.distance =
+                    (self.viewport_camera.distance * (-scroll * 0.001).exp()).clamp(1.0, 80.0);
+            }
+        }
+
+        if response.dragged() {
+            let delta = ui.input(|input| input.pointer.delta());
+            match self.viewport_tool {
+                ViewportTool::Select => {
+                    self.viewport_camera.yaw -= delta.x * 0.008;
+                    self.viewport_camera.pitch =
+                        (self.viewport_camera.pitch + delta.y * 0.008).clamp(-1.45, 1.45);
+                }
+                ViewportTool::Move | ViewportTool::Rotate | ViewportTool::Scale => {
+                    self.apply_viewport_gizmo_delta(delta);
+                }
+            }
+        }
+
+        if response.double_clicked() {
+            self.viewport_camera = ViewportCamera::default();
+        }
+
+        painter.text(
+            rect.left_top() + egui::vec2(12.0, 10.0),
+            egui::Align2::LEFT_TOP,
+            "LMB drag: orbit / transform  |  Wheel: zoom  |  Double click: reset",
+            egui::FontId::proportional(11.0),
+            egui::Color32::from_gray(170),
+        );
+    }
+
+    fn paint_scene_object(
+        &self,
+        painter: &egui::Painter,
+        view_projection: Mat4,
+        viewport: egui::Rect,
+        object: SceneObject,
+    ) {
+        let name = self.scene.object_name(object).unwrap_or("Object");
+        if name != "Camera" {
+            if let Ok(world) = self.scene.world_matrix(object) {
+                let vertices = cube_vertices();
+                let mut projected = [None; 8];
+                for (index, vertex) in vertices.iter().enumerate() {
+                    let world_position = world.transform_point3(*vertex);
+                    projected[index] = project_point(view_projection, world_position, viewport);
+                }
+
+                let selected = self.selected == Some(object);
+                let edge_color = if selected {
+                    egui::Color32::from_rgb(255, 190, 75)
+                } else {
+                    egui::Color32::from_rgb(115, 177, 235)
+                };
+                for [a, b] in cube_edges() {
+                    if let (Some(a), Some(b)) = (projected[a], projected[b]) {
+                        painter.line_segment(
+                            [a, b],
+                            egui::Stroke::new(if selected { 2.2 } else { 1.5 }, edge_color),
+                        );
+                    }
+                }
+
+                if let Some(center) =
+                    project_point(view_projection, world.transform_point3(Vec3::ZERO), viewport)
+                {
+                    painter.circle_filled(center, 3.0, edge_color);
+                }
+            }
+        }
+
+        for child in self.scene.children(object) {
+            self.paint_scene_object(painter, view_projection, viewport, child);
+        }
+    }
+
+    fn paint_gizmo(
+        &self,
+        painter: &egui::Painter,
+        view_projection: Mat4,
+        viewport: egui::Rect,
+        origin: Vec3,
+    ) {
+        let Some(center) = project_point(view_projection, origin, viewport) else {
+            return;
+        };
+        let axes = [
+            (Vec3::X, egui::Color32::from_rgb(235, 80, 75)),
+            (Vec3::Y, egui::Color32::from_rgb(105, 220, 125)),
+            (Vec3::Z, egui::Color32::from_rgb(85, 155, 245)),
+        ];
+        for (axis, color) in axes {
+            if let Some(end) = project_point(view_projection, origin + axis, viewport) {
+                painter.line_segment([center, end], egui::Stroke::new(3.0, color));
+                painter.circle_filled(end, 3.5, color);
+            }
+        }
+    }
+
+    fn apply_viewport_gizmo_delta(&mut self, delta: egui::Vec2) {
+        let Some(object) = self.selected.filter(|object| self.scene.contains(*object)) else {
+            return;
+        };
+
+        let tool = self.viewport_tool;
+        let result = self.scene.update_transform(object, |transform| {
+            match tool {
+                ViewportTool::Select => {}
+                ViewportTool::Move => {
+                    transform.position.x += delta.x * 0.01;
+                    transform.position.y -= delta.y * 0.01;
+                }
+                ViewportTool::Rotate => {
+                    let rotation = enex_core::glam::Quat::from_rotation_y(delta.x * 0.01)
+                        * enex_core::glam::Quat::from_rotation_x(delta.y * 0.01);
+                    transform.rotation = (rotation * transform.rotation).normalize();
+                }
+                ViewportTool::Scale => {
+                    let amount = delta.x * 0.01;
+                    transform.scale = (transform.scale + Vec3::splat(amount)).max(Vec3::splat(0.01));
+                }
+            }
+            Ok(())
+        });
+
+        if let Err(error) = result {
+            self.status_message = format!("Gizmo: {error:#}");
+        }
     }
 
     fn draw_hierarchy_item(&mut self, ui: &mut egui::Ui, object: SceneObject, depth: usize) {
         let name = self.scene.object_name(object).unwrap_or("GameObject").to_owned();
         let selected = self.selected == Some(object);
-
         ui.horizontal(|ui| {
             ui.add_space(depth as f32 * 14.0);
             if ui.selectable_label(selected, format!("◇ {name}")).clicked() {
@@ -498,6 +774,30 @@ impl EditorRuntime {
 
         for child in self.scene.children(object) {
             self.draw_hierarchy_item(ui, child, depth + 1);
+        }
+    }
+
+    fn save_scene(&mut self) {
+        let path = PathBuf::from(self.save_path.trim());
+        if path.as_os_str().is_empty() {
+            self.status_message = "Укажите путь сохранения сцены".to_owned();
+            return;
+        }
+
+        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+            if let Err(error) = fs::create_dir_all(parent) {
+                self.status_message = format!("Не удалось создать каталог: {error}");
+                return;
+            }
+        }
+
+        match self.scene.save_to_file(&path) {
+            Ok(()) => {
+                self.status_message = format!("Сцена сохранена: {}", path.display());
+            }
+            Err(error) => {
+                self.status_message = format!("Ошибка сохранения: {error:#}");
+            }
         }
     }
 
@@ -511,22 +811,61 @@ impl EditorRuntime {
             context.wait_idle();
         }
 
-        // Renderer освобождает pipeline, descriptor pool, textures и GPU buffers.
+        // Сначала уничтожаем renderer, затем swapchain и Vulkan device.
         self.renderer.take();
-
         if let (Some(swapchain), Some(context)) =
             (self.swapchain.as_mut(), self.context.as_ref())
         {
             swapchain.destroy(context);
         }
         self.swapchain.take();
-
-        // VkContext уничтожается последним: после swapchain и UI renderer.
         self.context.take();
     }
 }
 
-fn vector3_control(ui: &mut egui::Ui, value: &mut enex_core::glam::Vec3) -> bool {
+fn project_point(
+    view_projection: Mat4,
+    point: Vec3,
+    viewport: egui::Rect,
+) -> Option<egui::Pos2> {
+    let clip = view_projection * Vec4::new(point.x, point.y, point.z, 1.0);
+    if clip.w <= 0.001 || !clip.is_finite() {
+        return None;
+    }
+
+    let ndc = clip.truncate() / clip.w;
+    if !ndc.is_finite() {
+        return None;
+    }
+
+    Some(egui::pos2(
+        viewport.center().x + ndc.x * viewport.width() * 0.5,
+        viewport.center().y - ndc.y * viewport.height() * 0.5,
+    ))
+}
+
+fn cube_vertices() -> [Vec3; 8] {
+    [
+        Vec3::new(-0.5, -0.5, -0.5),
+        Vec3::new(0.5, -0.5, -0.5),
+        Vec3::new(0.5, 0.5, -0.5),
+        Vec3::new(-0.5, 0.5, -0.5),
+        Vec3::new(-0.5, -0.5, 0.5),
+        Vec3::new(0.5, -0.5, 0.5),
+        Vec3::new(0.5, 0.5, 0.5),
+        Vec3::new(-0.5, 0.5, 0.5),
+    ]
+}
+
+fn cube_edges() -> [[usize; 2]; 12] {
+    [
+        [0, 1], [1, 2], [2, 3], [3, 0],
+        [4, 5], [5, 6], [6, 7], [7, 4],
+        [0, 4], [1, 5], [2, 6], [3, 7],
+    ]
+}
+
+fn vector3_control(ui: &mut egui::Ui, value: &mut Vec3) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         changed |= ui.add(DragValue::new(&mut value.x).speed(0.1).prefix("X ")).changed();
