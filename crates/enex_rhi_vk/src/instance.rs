@@ -264,19 +264,25 @@ impl RenderContext for VkContext {
     }
 }
 
-/// Правильный порядок уничтожения: device → messenger → instance
+/// Уничтожаем Vulkan-ресурсы в обратном порядке зависимостей:
+/// очередь простаивает → command pool → device → surface → debug messenger → instance.
 impl Drop for VkContext {
     fn drop(&mut self) {
         unsafe {
-            // Ждём, пока GPU закончит работу, иначе будет crash при выходе
+            // Сначала дожидаемся завершения всех операций GPU.
             let _ = self.device.device_wait_idle();
 
-            // Поверхность принадлежит instance, убиваем её после device
-            self.surface_loader.destroy_surface(self.surface, None);
-
+            // Command pool — дочерний объект device, поэтому уничтожаем его до device.
             self.device.destroy_command_pool(self.transfer_pool, None);
 
+            // Swapchain и остальные device-ресурсы должны быть освобождены владельцами
+            // до Drop VkContext; только после этого можно уничтожить само устройство.
             self.device.destroy_device(None);
+
+            // Surface связан со swapchain и должен жить до уничтожения device-side объектов.
+            self.surface_loader.destroy_surface(self.surface, None);
+
+            // Debug messenger зависит от instance и уничтожается перед ним.
             if let (Some(utils), Some(msg)) = (&self.debug_utils, self.debug_messenger) {
                 utils.destroy_debug_utils_messenger(msg, None);
             }
