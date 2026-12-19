@@ -160,11 +160,13 @@ impl GraphicsPipeline {
 /// SPIR-V — это поток u32. Конвертируем байты в слова с проверкой размера.
 /// Vec<u32> гарантирует нужное выравнивание, чего &[u8] не даёт.
 fn spv_words(spv: &[u8]) -> Result<Vec<u32>> {
-    if spv.is_empty() || spv.len() % 4 != 0 {
+    if spv.is_empty() || !spv.len().is_multiple_of(4) {
         return Err(EnexError::Render("Битый SPIR-V: длина не кратна 4".into()));
     }
-    Ok(spv
-        .chunks_exact(4)
-        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect())
+    // Разбиваем SPIR-V на слова u32 без промежуточного копирования.
+    let (words, remainder) = spv.as_chunks::<4>();
+    if !remainder.is_empty() {
+        return Err(EnexError::Render("Битый SPIR-V: остаток после разбиения".into()));
+    }
+    Ok(words.iter().map(|word| u32::from_le_bytes(*word)).collect())
 }
