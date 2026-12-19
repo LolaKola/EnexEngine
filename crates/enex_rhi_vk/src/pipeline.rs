@@ -95,10 +95,11 @@ impl GraphicsPipeline {
             .attachments(std::slice::from_ref(&blend_attachment));
 
         // --- 6. Layout: какие наборы ресурсов доступны шейдерам ---
+        // MVP передаётся на каждую модель через vertex-stage push constants.
         let push_range = vk::PushConstantRange::default()
-            .stage_flags(vk::ShaderStageFlags::FRAGMENT)
+            .stage_flags(vk::ShaderStageFlags::VERTEX)
             .offset(0)
-            .size(4);
+            .size(64);
         let layout_info = vk::PipelineLayoutCreateInfo::default()
             .set_layouts(desc.set_layouts)
             .push_constant_ranges(std::slice::from_ref(&push_range));

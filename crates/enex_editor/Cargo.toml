@@ -19,3 +19,4 @@ egui-ash-renderer = "0.13"
 enex_core = { path = "../enex_core" }
 enex_scene = { path = "../enex_scene" }
 enex_rhi_vk = { path = "../enex_rhi_vk" }
+enex_shaders = { path = "../enex_shaders" }
