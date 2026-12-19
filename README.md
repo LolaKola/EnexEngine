@@ -15,6 +15,7 @@
 
 - `crates/enex_core`: Ядро (логирование, время, хэндлы ресурсов, ошибки).
 - `crates/enex_platform`: Окна и ввод (winit).
+- `crates/enex_editor`: Редактор сцен (egui + Vulkan), Hierarchy и Inspector.
 - `crates/enex_rhi`: Абстрактный интерфейс рендера (Hardware Interface).
 - `crates/enex_rhi_vk`: Реализация RHI на Vulkan.
 - `crates/enex_render`: Логика Render Graph (не зависит от API).
@@ -40,10 +41,18 @@
    cd EnexEngine
    ```
 
-2. Запустите песочницу:
+2. Запустите редактор Enex Engine:
    
    ```bash
-   cargo run --bin sandbox
+   cargo run -p enex_editor --bin enex-editor
+   ```
+
+   В редакторе доступны панели Hierarchy и Inspector: можно создавать объекты, выбирать их и редактировать Name и Transform. Центральная Scene Viewport пока является рабочей областью-заглушкой; отрисовка сцены будет подключена следующим этапом.
+
+3. Запустите Vulkan-песочницу:
+   
+   ```bash
+   cargo run -p sandbox --bin sandbox
    ```
 
 **Управление:**
