@@ -396,6 +396,16 @@ impl EditorRuntime {
         texture_update_result?;
 
         let primitives = egui_context.tessellate(output.shapes, output.pixels_per_point);
+        let mut model_matrices = Vec::new();
+        for object in self.scene.root_objects() {
+            collect_mesh_models(&self.scene, object, &mut model_matrices);
+        }
+        let viewport_rect = self.viewport_rect.unwrap_or_else(|| {
+            egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(self.size.0 as f32, self.size.1 as f32),
+            )
+        });
         let swapchain = self.swapchain.as_mut().context("Swapchain отсутствует")?;
         if !swapchain.begin_frame(context)? {
             window.request_redraw();
@@ -414,6 +424,35 @@ impl EditorRuntime {
         let image = swapchain.images[swapchain.image_index as usize];
         let image_view = swapchain.views[swapchain.image_index as usize];
         let extent = swapchain.extent;
+        let depth = &self.depth_buffers[swapchain.image_index as usize];
+        let mesh_pipeline = self.mesh_pipeline.as_ref().context("Mesh pipeline отсутствует")?;
+        let vertex_buffer = self.mesh_vertex_buffer.as_ref().context("Vertex buffer отсутствует")?;
+        let index_buffer = self.mesh_index_buffer.as_ref().context("Index buffer отсутствует")?;
+
+        // Переводим координаты Scene Viewport из логических points в физические пиксели.
+        let ppp = output.pixels_per_point;
+        let mut sx = (viewport_rect.min.x * ppp).floor().max(0.0) as u32;
+        let mut sy = (viewport_rect.min.y * ppp).floor().max(0.0) as u32;
+        sx = sx.min(extent.width.saturating_sub(1));
+        sy = sy.min(extent.height.saturating_sub(1));
+        let sw = ((viewport_rect.width() * ppp).ceil().max(1.0) as u32)
+            .min(extent.width.saturating_sub(sx)).max(1);
+        let sh = ((viewport_rect.height() * ppp).ceil().max(1.0) as u32)
+            .min(extent.height.saturating_sub(sy)).max(1);
+
+        // Для Vulkan инвертируем Y в projection, UI-проекция остаётся неизменной.
+        let aspect = (viewport_rect.width() / viewport_rect.height().max(1.0)).max(0.1);
+        let camera_direction = Vec3::new(
+            self.viewport_camera.yaw.cos() * self.viewport_camera.pitch.cos(),
+            self.viewport_camera.pitch.sin(),
+            self.viewport_camera.yaw.sin() * self.viewport_camera.pitch.cos(),
+        );
+        let camera_position =
+            self.viewport_camera.target + camera_direction * self.viewport_camera.distance;
+        let view = Mat4::look_at_rh(camera_position, self.viewport_camera.target, Vec3::Y);
+        let mut projection = Mat4::perspective_rh(45.0_f32.to_radians(), aspect, 0.05, 500.0);
+        projection.y_axis.y *= -1.0;
+        let view_projection = projection * view;
 
         unsafe {
             let to_color = vk::ImageMemoryBarrier::default()
@@ -442,6 +481,36 @@ impl EditorRuntime {
                 &[to_color],
             );
 
+            // Depth image принадлежит конкретной картинке swapchain и не конфликтует
+            // с другим кадром, который может находиться в полёте.
+            let to_depth = vk::ImageMemoryBarrier::default()
+                .old_layout(vk::ImageLayout::UNDEFINED)
+                .new_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+                .src_access_mask(vk::AccessFlags::empty())
+                .dst_access_mask(
+                    vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ
+                        | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+                )
+                .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                .image(depth.image)
+                .subresource_range(vk::ImageSubresourceRange {
+                    aspect_mask: vk::ImageAspectFlags::DEPTH,
+                    base_mip_level: 0,
+                    level_count: 1,
+                    base_array_layer: 0,
+                    layer_count: 1,
+                });
+            context.device.cmd_pipeline_barrier(
+                command_buffer,
+                vk::PipelineStageFlags::TOP_OF_PIPE,
+                vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[],
+                &[to_depth],
+            );
+
             let clear = vk::ClearValue {
                 color: vk::ClearColorValue {
                     float32: [0.055, 0.063, 0.078, 1.0],
@@ -453,6 +522,17 @@ impl EditorRuntime {
                 .load_op(vk::AttachmentLoadOp::CLEAR)
                 .store_op(vk::AttachmentStoreOp::STORE)
                 .clear_value(clear);
+            let depth_attachment = vk::RenderingAttachmentInfo::default()
+                .image_view(depth.view)
+                .image_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .store_op(vk::AttachmentStoreOp::DONT_CARE)
+                .clear_value(vk::ClearValue {
+                    depth_stencil: vk::ClearDepthStencilValue {
+                        depth: 1.0,
+                        stencil: 0,
+                    },
+                });
             let area = vk::Rect2D {
                 offset: vk::Offset2D { x: 0, y: 0 },
                 extent,
@@ -460,9 +540,67 @@ impl EditorRuntime {
             let rendering = vk::RenderingInfo::default()
                 .render_area(area)
                 .layer_count(1)
-                .color_attachments(std::slice::from_ref(&attachment));
+                .color_attachments(std::slice::from_ref(&attachment))
+                .depth_attachment(&depth_attachment);
 
-            context.device.cmd_begin_rendering(command_buffer, &rendering);
+            context.device.cmd_begin_rendering(command_buffer);
+
+            let viewport = vk::Viewport::default()
+                .x(sx as f32)
+                .y(sy as f32)
+                .width(sw as f32)
+                .height(sh as f32)
+                .min_depth(0.0)
+                .max_depth(1.0);
+            let scissor = vk::Rect2D {
+                offset: vk::Offset2D { x: sx as i32, y: sy as i32 },
+                extent: vk::Extent2D { width: sw, height: sh },
+            };
+            context.device.cmd_set_viewport(command_buffer, 0, &[viewport]);
+            context.device.cmd_set_scissor(command_buffer, 0, &[scissor]);
+            context.device.cmd_bind_pipeline(
+                command_buffer,
+                vk::PipelineBindPoint::GRAPHICS,
+                mesh_pipeline.pipeline,
+            );
+            context.device.cmd_bind_vertex_buffers(
+                command_buffer,
+                0,
+                &[vertex_buffer.handle],
+                &[0],
+            );
+            context.device.cmd_bind_index_buffer(
+                command_buffer,
+                index_buffer.handle,
+                0,
+                vk::IndexType::UINT32,
+            );
+
+            // Каждый объект получает собственную MVP-матрицу через push constants.
+            for model in &model_matrices {
+                let mvp = (view_projection * *model).to_cols_array();
+                let mvp_bytes = slice::from_raw_parts(
+                    mvp.as_ptr().cast::<u8>(),
+                    size_of_val(&mvp),
+                );
+                context.device.cmd_push_constants(
+                    command_buffer,
+                    mesh_pipeline.layout,
+                    vk::ShaderStageFlags::VERTEX,
+                    0,
+                    mvp_bytes,
+                );
+                context.device.cmd_draw_indexed(
+                    command_buffer,
+                    self.mesh_index_count,
+                    1,
+                    0,
+                    0,
+                    0,
+                );
+            }
+
+            // UI рисуется после 3D и остаётся верхним слоем редактора.
             renderer
                 .cmd_draw(command_buffer, extent, output.pixels_per_point, &primitives)
                 .context("Не удалось записать UI-команды egui")?;
