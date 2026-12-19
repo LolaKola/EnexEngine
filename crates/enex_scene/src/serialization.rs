@@ -18,7 +18,6 @@ use crate::{
     Parent,
     Scene,
     SceneIdentity,
-    SceneObject,
     Transform,
 };
 
