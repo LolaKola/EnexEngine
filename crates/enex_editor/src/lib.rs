@@ -22,7 +22,7 @@ use winit::{
 pub fn run() -> Result<()> {
     enex_core::init();
     let event_loop = EventLoop::new().context("Не удалось создать EventLoop")?;
-    event_loop.set_control_flow(ControlFlow::Poll);
+    event_loop.set_control_flow(ControlFlow::Wait);
 
     let mut application = EditorApplication::default();
     event_loop
@@ -61,6 +61,7 @@ impl ApplicationHandler for EditorApplication {
         match EditorRuntime::new(&window) {
             Ok(runtime) => {
                 self.runtime = Some(runtime);
+                window.request_redraw();
                 self.window = Some(window);
                 enex_core::info!("Enex Editor запущен");
             }
@@ -97,6 +98,7 @@ impl ApplicationHandler for EditorApplication {
             }
             WindowEvent::Resized(size) => {
                 runtime.resize(size.width, size.height);
+                window.request_redraw();
             }
             WindowEvent::RedrawRequested => {
                 if let Err(error) = runtime.render(window) {
@@ -106,12 +108,6 @@ impl ApplicationHandler for EditorApplication {
                 }
             }
             _ => {}
-        }
-    }
-
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(window) = self.window.as_ref() {
-            window.request_redraw();
         }
     }
 
@@ -139,6 +135,12 @@ struct EditorRuntime {
 
 impl EditorRuntime {
     fn new(window: &Window) -> Result<Self> {
+        // Создаём исходную сцену до GPU-ресурсов, чтобы ранняя ошибка не оставляла Vulkan handles.
+        let mut scene = Scene::new("Main Scene");
+        let _camera = scene.create_object("Camera")?;
+        let cube = scene.create_object("Cube")?;
+        scene.set_local_position(cube, enex_core::glam::Vec3::ZERO)?;
+
         let context = VkContext::new(
             window,
             window,
@@ -148,7 +150,7 @@ impl EditorRuntime {
         .context("Не удалось создать Vulkan context")?;
 
         let size = window.inner_size();
-        let mut swapchain = Swapchain::new(
+        let swapchain = Swapchain::new(
             &context,
             size.width.max(1),
             size.height.max(1),
@@ -168,7 +170,7 @@ impl EditorRuntime {
         );
 
         // egui рисуется в тот же Vulkan swapchain, отдельный GPU backend не создаётся.
-        let renderer = Renderer::with_default_allocator(
+        let renderer = match Renderer::with_default_allocator(
             &context.instance,
             context.physical_device,
             context.device.clone(),
@@ -183,14 +185,15 @@ impl EditorRuntime {
                     || swapchain.format == vk::Format::R8G8B8A8_SRGB,
                 ..Default::default()
             },
-        )
-        .context("Не удалось создать egui Vulkan renderer")?;
-
-        // Начальная сцена даёт возможность сразу проверить Hierarchy и Inspector.
-        let mut scene = Scene::new("Main Scene");
-        let _camera = scene.create_object("Camera")?;
-        let cube = scene.create_object("Cube")?;
-        scene.set_local_position(cube, enex_core::glam::Vec3::new(0.0, 0.0, 0.0))?;
+        ) {
+            Ok(renderer) => renderer,
+            Err(error) => {
+                // Swapchain уничтожается до VkContext, так как использует его device.
+                let mut swapchain = swapchain;
+                swapchain.destroy(&context);
+                return Err(error).context("Не удалось создать egui Vulkan renderer");
+            }
+        };
 
         let mut textures_to_free = Vec::with_capacity(FRAMES_IN_FLIGHT);
         for _ in 0..FRAMES_IN_FLIGHT {
@@ -266,6 +269,7 @@ impl EditorRuntime {
 
         let swapchain = self.swapchain.as_mut().context("Swapchain отсутствует")?;
         if !swapchain.begin_frame(context)? {
+            window.request_redraw();
             return Ok(());
         }
 
