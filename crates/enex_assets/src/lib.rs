@@ -110,7 +110,7 @@ impl<T> AssetStore<T> {
 
     /// Добавляет ресурс и возвращает типизированный handle.
     pub fn insert(&mut self, value: T) -> Result<AssetHandle<T>> {
-        self.len = self
+        let next_len = self
             .len
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("Переполнение количества ассетов"))?;
@@ -122,11 +122,11 @@ impl<T> AssetStore<T> {
                 .ok_or_else(|| anyhow::anyhow!("Повреждён список свободных слотов"))?;
 
             if slot.value.is_some() {
-                self.len -= 1;
                 anyhow::bail!("Свободный слот ассетов уже занят");
             }
 
             slot.value = Some(value);
+            self.len = next_len;
             return Ok(AssetId::new(index, slot.generation));
         }
 
@@ -137,6 +137,7 @@ impl<T> AssetStore<T> {
             generation: 0,
             value: Some(value),
         });
+        self.len = next_len;
 
         Ok(AssetId::new(index, 0))
     }
@@ -270,9 +271,11 @@ impl MeshBounds {
         let mut max = first.position;
 
         for vertex in vertices.iter().skip(1) {
-            for axis in 0..3 {
-                min[axis] = min[axis].min(vertex.position[axis]);
-                max[axis] = max[axis].max(vertex.position[axis]);
+            for ((minimum, maximum), position) in
+                min.iter_mut().zip(max.iter_mut()).zip(vertex.position)
+            {
+                *minimum = minimum.min(position);
+                *maximum = maximum.max(position);
             }
         }
 
@@ -282,9 +285,9 @@ impl MeshBounds {
     /// Возвращает центр ограничивающего параллелепипеда.
     pub fn center(self) -> [f32; 3] {
         [
-            (self.min[0] + self.max[0]) * 0.5,
-            (self.min[1] + self.max[1]) * 0.5,
-            (self.min[2] + self.max[2]) * 0.5,
+            self.min[0] * 0.5 + self.max[0] * 0.5,
+            self.min[1] * 0.5 + self.max[1] * 0.5,
+            self.min[2] * 0.5 + self.max[2] * 0.5,
         ]
     }
 
