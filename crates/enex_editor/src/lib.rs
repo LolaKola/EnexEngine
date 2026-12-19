@@ -1000,7 +1000,29 @@ impl EditorRuntime {
             context.wait_idle();
         }
 
-        // Сначала уничтожаем renderer, затем swapchain и Vulkan device.
+        // Сначала освобождаем pipeline и GPU allocations, пока allocator/device живы.
+        if let (Some(context), Some(allocator)) =
+            (self.context.as_ref(), self.allocator.as_mut())
+        {
+            if let Some(pipeline) = self.mesh_pipeline.take() {
+                pipeline.destroy(context);
+            }
+            if let Some(buffer) = self.mesh_vertex_buffer.as_mut() {
+                buffer.destroy(context, allocator);
+            }
+            self.mesh_vertex_buffer.take();
+            if let Some(buffer) = self.mesh_index_buffer.as_mut() {
+                buffer.destroy(context, allocator);
+            }
+            self.mesh_index_buffer.take();
+            for depth in &mut self.depth_buffers {
+                depth.destroy(context, allocator);
+            }
+            self.depth_buffers.clear();
+        }
+        self.allocator.take();
+
+        // Затем уничтожаем egui renderer, swapchain и Vulkan device.
         self.renderer.take();
         if let (Some(swapchain), Some(context)) =
             (self.swapchain.as_mut(), self.context.as_ref())
