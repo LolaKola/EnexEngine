@@ -654,9 +654,11 @@ impl EditorRuntime {
             let delta = ui.input(|input| input.pointer.delta());
             match self.viewport_tool {
                 ViewportTool::Select => {
-                    self.viewport_camera.yaw -= delta.x * 0.008;
+                    // Направление орбиты совпадает с движением мыши:
+                    // вправо — камера вращается вправо, вверх — камера поднимается.
+                    self.viewport_camera.yaw += delta.x * 0.008;
                     self.viewport_camera.pitch =
-                        (self.viewport_camera.pitch + delta.y * 0.008).clamp(-1.45, 1.45);
+                        (self.viewport_camera.pitch - delta.y * 0.008).clamp(-1.45, 1.45);
                 }
                 ViewportTool::Move | ViewportTool::Rotate | ViewportTool::Scale => {
                     self.apply_viewport_gizmo_delta(delta);
