@@ -543,7 +543,7 @@ impl EditorRuntime {
                 .color_attachments(std::slice::from_ref(&attachment))
                 .depth_attachment(&depth_attachment);
 
-            context.device.cmd_begin_rendering(command_buffer);
+            context.device.cmd_begin_rendering(command_buffer, &rendering);
 
             let viewport = vk::Viewport::default()
                 .x(sx as f32)
@@ -806,7 +806,7 @@ impl EditorRuntime {
         let available = ui.available_size().max(egui::vec2(100.0, 100.0));
         let (rect, response) = ui.allocate_exact_size(available, egui::Sense::click_and_drag());
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, egui::Color32::from_rgb(24, 28, 36));
+        self.viewport_rect = Some(rect);
 
         let aspect = (rect.width() / rect.height()).max(0.1);
         let camera_direction = Vec3::new(
@@ -840,11 +840,6 @@ impl EditorRuntime {
             ) {
                 painter.line_segment([a, b], egui::Stroke::new(1.0, color));
             }
-        }
-
-        let roots = self.scene.root_objects();
-        for object in roots {
-            self.paint_scene_object(&painter, view_projection, rect, object);
         }
 
         if let Some(object) = self.selected.filter(|object| self.scene.contains(*object)) {
@@ -889,51 +884,6 @@ impl EditorRuntime {
             egui::FontId::proportional(11.0),
             egui::Color32::from_gray(170),
         );
-    }
-
-    fn paint_scene_object(
-        &self,
-        painter: &egui::Painter,
-        view_projection: Mat4,
-        viewport: egui::Rect,
-        object: SceneObject,
-    ) {
-        let name = self.scene.object_name(object).unwrap_or("Object");
-        if name != "Camera" {
-            if let Ok(world) = self.scene.world_matrix(object) {
-                let vertices = cube_vertices();
-                let mut projected = [None; 8];
-                for (index, vertex) in vertices.iter().enumerate() {
-                    let world_position = world.transform_point3(*vertex);
-                    projected[index] = project_point(view_projection, world_position, viewport);
-                }
-
-                let selected = self.selected == Some(object);
-                let edge_color = if selected {
-                    egui::Color32::from_rgb(255, 190, 75)
-                } else {
-                    egui::Color32::from_rgb(115, 177, 235)
-                };
-                for [a, b] in cube_edges() {
-                    if let (Some(a), Some(b)) = (projected[a], projected[b]) {
-                        painter.line_segment(
-                            [a, b],
-                            egui::Stroke::new(if selected { 2.2 } else { 1.5 }, edge_color),
-                        );
-                    }
-                }
-
-                if let Some(center) =
-                    project_point(view_projection, world.transform_point3(Vec3::ZERO), viewport)
-                {
-                    painter.circle_filled(center, 3.0, edge_color);
-                }
-            }
-        }
-
-        for child in self.scene.children(object) {
-            self.paint_scene_object(painter, view_projection, viewport, child);
-        }
     }
 
     fn paint_gizmo(
@@ -1090,25 +1040,90 @@ fn project_point(
     ))
 }
 
-fn cube_vertices() -> [Vec3; 8] {
+
+ // Куб: позиция, цвет и UV — плотный vertex format из восьми float.
+fn cube_mesh_vertices() -> [[f32; 8]; 8] {
     [
-        Vec3::new(-0.5, -0.5, -0.5),
-        Vec3::new(0.5, -0.5, -0.5),
-        Vec3::new(0.5, 0.5, -0.5),
-        Vec3::new(-0.5, 0.5, -0.5),
-        Vec3::new(-0.5, -0.5, 0.5),
-        Vec3::new(0.5, -0.5, 0.5),
-        Vec3::new(0.5, 0.5, 0.5),
-        Vec3::new(-0.5, 0.5, 0.5),
+        [-0.5, -0.5, -0.5, 0.85, 0.25, 0.22, 0.0, 0.0],
+        [ 0.5, -0.5, -0.5, 0.25, 0.80, 0.30, 1.0, 0.0],
+        [ 0.5,  0.5, -0.5, 0.25, 0.45, 0.90, 1.0, 1.0],
+        [-0.5,  0.5, -0.5, 0.90, 0.75, 0.20, 0.0, 1.0],
+        [-0.5, -0.5,  0.5, 0.25, 0.75, 0.85, 0.0, 0.0],
+        [ 0.5, -0.5,  0.5, 0.85, 0.35, 0.75, 1.0, 0.0],
+        [ 0.5,  0.5,  0.5, 0.95, 0.55, 0.25, 1.0, 1.0],
+        [-0.5,  0.5,  0.5, 0.35, 0.85, 0.45, 0.0, 1.0],
     ]
 }
 
-fn cube_edges() -> [[usize; 2]; 12] {
+// Шесть граней куба разбиты на двенадцать треугольников.
+fn cube_mesh_indices() -> [u32; 36] {
     [
-        [0, 1], [1, 2], [2, 3], [3, 0],
-        [4, 5], [5, 6], [6, 7], [7, 4],
-        [0, 4], [1, 5], [2, 6], [3, 7],
+        0, 2, 1, 0, 3, 2,
+        4, 5, 6, 4, 6, 7,
+        0, 1, 5, 0, 5, 4,
+        3, 7, 6, 3, 6, 2,
+        0, 4, 7, 0, 7, 3,
+        1, 2, 6, 1, 6, 5,
     ]
+}
+
+// Данные vertex/index состоят только из инициализированных f32/u32 без padding.
+fn bytes_of_slice<T>(values: &[T]) -> &[u8] {
+    unsafe {
+        slice::from_raw_parts(values.as_ptr().cast::<u8>(), size_of_val(values))
+    }
+}
+
+// Собираем мировые матрицы всех renderable-объектов и пропускаем служебную камеру.
+fn collect_mesh_models(scene: &Scene, object: SceneObject, output: &mut Vec<Mat4>) {
+    if scene.object_name(object) != Some("Camera") {
+        if let Ok(world) = scene.world_matrix(object) {
+            output.push(world);
+        }
+    }
+    for child in scene.children(object) {
+        collect_mesh_models(scene, child, output);
+    }
+}
+
+// Собираем pipeline под текущий формат swapchain и D32 depth attachment.
+fn create_mesh_pipeline(ctx: &VkContext, color_format: vk::Format) -> Result<GraphicsPipeline> {
+    let bindings = [vk::VertexInputBindingDescription::default()
+        .binding(0)
+        .stride((8 * std::mem::size_of::<f32>()) as u32)
+        .input_rate(vk::VertexInputRate::VERTEX)];
+    let attributes = [
+        vk::VertexInputAttributeDescription::default()
+            .location(0)
+            .binding(0)
+            .format(vk::Format::R32G32B32_SFLOAT)
+            .offset(0),
+        vk::VertexInputAttributeDescription::default()
+            .location(1)
+            .binding(0)
+            .format(vk::Format::R32G32B32_SFLOAT)
+            .offset(12),
+        vk::VertexInputAttributeDescription::default()
+            .location(2)
+            .binding(0)
+            .format(vk::Format::R32G32_SFLOAT)
+            .offset(24),
+    ];
+    GraphicsPipeline::new(
+        ctx,
+        &GraphicsPipelineDesc {
+            vert_spv: enex_shaders::get("mesh.vert")
+                .context("SPIR-V mesh.vert не найден")?,
+            frag_spv: enex_shaders::get("mesh.frag")
+                .context("SPIR-V mesh.frag не найден")?,
+            color_format,
+            vertex_bindings: &bindings,
+            vertex_attributes: &attributes,
+            set_layouts: &[],
+            depth_format: Some(vk::Format::D32_SFLOAT),
+            depth_test: true,
+        },
+    )
 }
 
 fn vector3_control(ui: &mut egui::Ui, value: &mut Vec3) -> bool {
