@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result};
 use ash::vk;
-use egui::{Context as EguiContext, DragValue, EulerRot, Id, ViewportId};
+use egui::{Context as EguiContext, DragValue, EulerRot, ViewportId};
 use egui_ash_renderer::{DynamicRendering, Options as RendererOptions, RenderMode, Renderer};
 use enex_scene::{Scene, SceneObject};
 use enex_rhi_vk::{FRAMES_IN_FLIGHT, Swapchain, VkContext};
@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
-    event::{Event, WindowEvent},
+    event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     window::{Window, WindowId},
 };
@@ -187,7 +187,7 @@ impl EditorRuntime {
 
         // Начальная сцена даёт возможность сразу проверить Hierarchy и Inspector.
         let mut scene = Scene::new("Main Scene");
-        let camera = scene.create_object("Camera")?;
+        let _camera = scene.create_object("Camera")?;
         let cube = scene.create_object("Cube")?;
         scene.set_local_position(cube, enex_core::glam::Vec3::new(0.0, 0.0, 0.0))?;
 
@@ -242,7 +242,8 @@ impl EditorRuntime {
         }
 
         let raw_input = self.egui_winit.take_egui_input(window);
-        let output = self.egui_context.run(raw_input, |ctx| self.draw_ui(ctx));
+        let egui_context = self.egui_context.clone();
+        let output = egui_context.run(raw_input, |ctx| self.draw_ui(ctx));
         self.egui_winit
             .handle_platform_output(window, output.platform_output);
 
@@ -258,9 +259,7 @@ impl EditorRuntime {
                 .context("Не удалось обновить текстуру egui")?;
         }
 
-        let primitives = self
-            .egui_context
-            .tessellate(output.shapes, output.pixels_per_point);
+        let primitives = egui_context.tessellate(output.shapes, output.pixels_per_point);
 
         let swapchain = self.swapchain.as_mut().context("Swapchain отсутствует")?;
         if !swapchain.begin_frame(context)? {
