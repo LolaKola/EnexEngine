@@ -9,6 +9,7 @@ members = [
     "crates/enex_rhi_vk",
     "crates/enex_shaders",
     "crates/enex_render",
+    "crates/enex_assets",
 
     "games/sandbox",
     "tools/gen_assets",
