@@ -1,0 +1,16 @@
+[package]
+name = "enex_core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+thiserror = { workspace = true }
+glam = { workspace = true }
+
+# Android: вывод tracing в log
+[target.'cfg(target_os = "android")'.dependencies]
+tracing-android = "0.2"

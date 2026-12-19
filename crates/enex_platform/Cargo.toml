@@ -1,0 +1,15 @@
+[package]
+name = "enex_platform"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+enex_core = { path = "../enex_core" }
+winit = { workspace = true }
+raw-window-handle = { workspace = true }
+
+# Android: нативный вход winit (NativeActivity)
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = "0.6"

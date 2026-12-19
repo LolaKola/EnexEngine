@@ -1,0 +1,10 @@
+[package]
+name = "enex_render"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+enex_core = { path = "../enex_core" }
+bitflags = "2"

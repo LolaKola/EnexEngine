@@ -1,0 +1,38 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/enex_core",
+    "crates/enex_platform",
+    "crates/enex_rhi",
+    "crates/enex_rhi_vk",
+    "crates/enex_shaders",
+    "crates/enex_render",
+    
+    "games/sandbox",
+    "tools/gen_assets",
+    # Остальные крейты пока пустые — добавим позже по мере заполнения
+]
+
+# Общие зависимости для всего воркспейса, чтобы версии не разъезжались
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["Lola_Kola_555"]
+license = "MIT"
+
+# Централизованные версии зависимостей
+[workspace.dependencies]
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+thiserror = "2"
+glam = "0.30"
+winit = "0.30"
+raw-window-handle = "0.6"
+ash = "0.38"
+gpu-allocator = "0.27"
+image = "0.25"
+
+[profile.dev]
+opt-level = 1          # чуть ускоряем debug-сборку, чтобы матемика не тормозила
+[profile.dev.package."*"]
+opt-level = 3          # зависимости собираем с оптимизацией всегда

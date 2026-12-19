@@ -1,0 +1,9 @@
+# Глушим чужие implicit-слои (RTSS/Steam/Discord), они лезут в наш Vulkan.
+# Наш validation layer — explicit, он продолжит работать.
+[env]
+VK_LOADER_LAYERS_DISABLE = "~implicit~"
+ANDROID_NDK_HOME = "E:\\SDK\\ndk\\27.3.13750724"
+ANDROID_HOME = "E:\\SDK"
+
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]

@@ -1,0 +1,41 @@
+[package]
+name = "sandbox"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+# cdylib — для APK (Android), rlib — для десктопного bin
+[lib]
+name = "sandbox_lib"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "sandbox"
+path = "src/main.rs"
+
+[dependencies]
+enex_render = { path = "../../crates/enex_render" }
+enex_core = { path = "../../crates/enex_core" }
+enex_platform = { path = "../../crates/enex_platform" }
+winit = { workspace = true }
+enex_rhi = { path = "../../crates/enex_rhi" }
+enex_rhi_vk = { path = "../../crates/enex_rhi_vk" }
+ash = { workspace = true }
+enex_shaders = { path = "../../crates/enex_shaders" }
+image = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+
+# Настройки упаковки APK (читает cargo-apk / CI)
+[package.metadata.android]
+build_targets = ["aarch64-linux-android"]
+apk_name = "enexsandbox"
+
+[package.metadata.android.sdk]
+min_sdk_version = 26      # Android 8.0: гарантированный Vulkan 1.1
+target_sdk_version = 34
+
+[package.metadata.android.application]
+label = "Enex Sandbox"

@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Проверка кода на Desktop (Windows/Linux/Mac)
+  check-desktop:
+    runs-on: ubuntu-latest # Используем Linux для быстрой проверки, так как он дешевле для CI
+    
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Vulkan SDK dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-xcb-dev libxcb-dri2-0-dev vulkan-tools
+
+    - name: Cache Cargo registry
+      uses: actions/cache@v3
+      with:
+        path: |
+          ~/.cargo/bin/
+          ~/.cargo/registry/index/
+          ~/.cargo/registry/cache/
+          ~/.cargo/git/db/
+          target/
+        key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+    - name: Check formatting
+      run: cargo fmt --all -- --check
+
+    - name: Clippy (Linting)
+      run: cargo clippy --workspace -- -D warnings
+
+    - name: Build Workspace
+      run: cargo build --verbose
+
+    - name: Run Tests
+      run: cargo test --workspace
+
+  # Проверка Android сборки (отдельный джоб, так как требует NDK)
+  check-android:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Android NDK
+      uses: nttld/setup-ndk@v1
+      id: setup-ndk
+      with:
+        ndk-version: r27c
+        add-to-path: true
+
+    - name: Set NDK env vars
+      run: |
+        echo "ANDROID_NDK_HOME=${{ steps.setup-ndk.outputs.ndk-path }}" >> $GITHUB_ENV
+        echo "NDK_HOME=${{ steps.setup-ndk.outputs.ndk-path }}" >> $GITHUB_ENV
+
+    - name: Install Rust Android targets
+      run: rustup target add aarch64-linux-android
+
+    - name: Build Sandbox for Android
+      run: cargo build --package sandbox --target aarch64-linux-android --lib

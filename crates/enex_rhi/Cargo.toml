@@ -1,0 +1,11 @@
+[package]
+name = "enex_rhi"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+enex_core = { path = "../enex_core" }
+raw-window-handle = { workspace = true }
+bitflags = "2"

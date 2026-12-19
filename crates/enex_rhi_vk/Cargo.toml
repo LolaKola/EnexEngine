@@ -1,0 +1,15 @@
+[package]
+name = "enex_rhi_vk"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+enex_core = { path = "../enex_core" }
+enex_rhi = { path = "../enex_rhi" }
+enex_render = { path = "../enex_render" }
+ash = { workspace = true }
+raw-window-handle = { workspace = true }
+ash-window = "0.13"
+gpu-allocator = { workspace = true }

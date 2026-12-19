@@ -1,0 +1,9 @@
+[package]
+name = "enex_shaders"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+# Зависимостей нет: крейт только отдаёт готовые байты SPIR-V
+[dependencies]
