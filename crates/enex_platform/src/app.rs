@@ -99,11 +99,9 @@ impl<A: App> ApplicationHandler for Runner<A> {
                 let down = state == ElementState::Pressed;
                 let right = button == MouseButton::Right;
                 self.input.on_mouse_button(right, down);
-                // ПКМ включает обзор: захватываем курсор
-                if right {
-                    if let Some(win) = &self.window {
-                        win.set_mouse_look(down);
-                    }
+                // ПКМ включает обзор: захватываем курсор только при наличии окна.
+                if right && let Some(win) = &self.window {
+                    win.set_mouse_look(down);
                 }
             }
 
