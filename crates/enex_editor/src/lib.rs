@@ -1143,7 +1143,8 @@ fn create_mesh_pipeline(ctx: &VkContext, color_format: vk::Format) -> Result<Gra
             .format(vk::Format::R32G32_SFLOAT)
             .offset(24),
     ];
-    GraphicsPipeline::new(
+    // Преобразуем EnexError в anyhow::Error для единого API редактора.
+    Ok(GraphicsPipeline::new(
         ctx,
         &GraphicsPipelineDesc {
             vert_spv: enex_shaders::get("mesh.vert").context("SPIR-V mesh.vert не найден")?,
@@ -1155,7 +1156,7 @@ fn create_mesh_pipeline(ctx: &VkContext, color_format: vk::Format) -> Result<Gra
             depth_format: Some(vk::Format::D32_SFLOAT),
             depth_test: true,
         },
-    )
+    )?)
 }
 
 fn vector3_control(ui: &mut egui::Ui, value: &mut Vec3) -> bool {
