@@ -356,7 +356,7 @@ fn pick_physical_device(
             has_rt
         );
 
-        if best.as_ref().map_or(true, |b| score > b.3) {
+        if best.as_ref().is_none_or(|b| score > b.3) {
             best = Some((pd, caps, qf as u32, score));
         }
     }
