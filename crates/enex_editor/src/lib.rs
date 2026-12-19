@@ -271,11 +271,12 @@ impl EditorRuntime {
             return Ok(());
         }
 
-        let context = self.context.as_ref().context("Vulkan context отсутствует")?;
-
+        // Ограничиваем заимствование Vulkan context областью resize.
+        // Иначе неизменяемая ссылка на поле context конфликтует с &mut self в UI closure.
         if self.resize_pending
             || self.swapchain.as_ref().is_some_and(|swapchain| swapchain.needs_recreate)
         {
+            let context = self.context.as_ref().context("Vulkan context отсутствует")?;
             context.wait_idle();
             let swapchain = self.swapchain.as_mut().context("Swapchain отсутствует")?;
             swapchain.recreate(context, self.size.0, self.size.1)?;
@@ -293,11 +294,13 @@ impl EditorRuntime {
 
         let raw_input = self.egui_winit.take_egui_input(window);
         let egui_context = self.egui_context.clone();
-        // В egui 0.36 панели строятся внутри корневого Ui, а не Context.
+        // UI closure получает эксклюзивный доступ к EditorRuntime без активного borrow context.
         let output = egui_context.run_ui(raw_input, |ui| self.draw_ui(ui));
         self.egui_winit
             .handle_platform_output(window, output.platform_output);
 
+        // После построения UI повторно берём Vulkan context для записи команд кадра.
+        let context = self.context.as_ref().context("Vulkan context отсутствует")?;
         let renderer = self.renderer.as_mut().context("Egui renderer отсутствует")?;
         for (texture_id, deltas) in &output.textures_delta.set {
             for delta in deltas {
@@ -479,7 +482,7 @@ impl EditorRuntime {
                 self.draw_inspector(ui);
             });
 
-        egui::CentralPanel::default().show_inside(ui, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             self.draw_viewport_toolbar(ui);
             ui.separator();
             self.draw_viewport(ui);
