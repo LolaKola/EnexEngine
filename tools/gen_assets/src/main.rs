@@ -10,7 +10,7 @@ fn main() {
 
     for y in 0..size {
         for x in 0..size {
-            let checker = ((x / cell) + (y / cell)) % 2 == 0;
+            let checker = ((x / cell) + (y / cell)).is_multiple_of(2);
             let base = if checker { 200u8 } else { 60u8 };
             // Диагональный градиент: по нему хорошо видно работу мипмапов
             let g = ((x + y) as f32 / (2 * size) as f32 * 55.0) as u8;
