@@ -4,10 +4,10 @@
 //! ресурсов и выдаёт generational handles, защищающие от повторного
 //! использования устаревших ссылок после удаления ассета.
 
-use std::marker::PhantomData;
 use std::hash::{Hash, Hasher};
+use std::marker::PhantomData;
 
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 
 // ============================================================================
 // ASSET IDENTIFIERS
@@ -195,14 +195,11 @@ impl<T> AssetStore<T> {
 
     /// Возвращает итератор по активным ресурсам и их handle.
     pub fn iter(&self) -> impl Iterator<Item = (AssetHandle<T>, &T)> {
-        self.slots
-            .iter()
-            .enumerate()
-            .filter_map(|(index, slot)| {
-                let value = slot.value.as_ref()?;
-                let index = u32::try_from(index).ok()?;
-                Some((AssetId::new(index, slot.generation), value))
-            })
+        self.slots.iter().enumerate().filter_map(|(index, slot)| {
+            let value = slot.value.as_ref()?;
+            let index = u32::try_from(index).ok()?;
+            Some((AssetId::new(index, slot.generation), value))
+        })
     }
 }
 
@@ -315,7 +312,10 @@ pub struct MeshAsset {
 impl MeshAsset {
     /// Создаёт меш и проверяет геометрию до помещения в AssetStore.
     pub fn new(vertices: Vec<MeshVertex>, indices: Vec<u32>) -> Result<Self> {
-        ensure!(vertices.len() >= 3, "Mesh должен содержать минимум 3 вершины");
+        ensure!(
+            vertices.len() >= 3,
+            "Mesh должен содержать минимум 3 вершины"
+        );
         ensure!(!indices.is_empty(), "Mesh должен содержать индексы");
         ensure!(
             indices.len().is_multiple_of(3),
