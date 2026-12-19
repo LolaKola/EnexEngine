@@ -658,7 +658,7 @@ impl EditorRuntime {
                     // Движение мыши вправо/вверх вращает обзор в соответствующую сторону.
                     self.viewport_camera.yaw -= delta.x * 0.008;
                     self.viewport_camera.pitch =
-                        (self.viewport_camera.pitch + delta.y * 0.008).clamp(-1.45, 1.45);
+                        (self.viewport_camera.pitch - delta.y * 0.008).clamp(-1.45, 1.45);
                 }
                 ViewportTool::Move | ViewportTool::Rotate | ViewportTool::Scale => {
                     self.apply_viewport_gizmo_delta(delta);
