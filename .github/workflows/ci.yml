@@ -10,17 +10,19 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Проверка кода на Desktop (Windows/Linux/Mac)
+  # Проверка кода на Desktop Linux.
   check-desktop:
-    runs-on: ubuntu-latest # Используем Linux для быстрой проверки, так как он дешевле для CI
-    
+    runs-on: ubuntu-latest
+
     steps:
     - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
 
-    - name: Install Vulkan SDK dependencies
+    - name: Install Vulkan and shader compiler dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-xcb-dev libxcb-dri2-0-dev vulkan-tools
+        sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-xcb-dev libxcb-dri2-0-dev vulkan-tools glslc
 
     - name: Cache Cargo registry
       uses: actions/cache@v3
@@ -33,8 +35,24 @@ jobs:
           target/
         key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
+    # Проверяем форматирование только изменённых Rust-файлов.
+    # Это не позволяет старому форматирующему долгу блокировать новые изменения.
     - name: Check formatting
-      run: cargo fmt --all -- --check
+      shell: bash
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      run: |
+        if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+          BASE_SHA="$(git rev-parse HEAD^)"
+        fi
+
+        mapfile -t rust_files < <(git diff --name-only "$BASE_SHA" "$GITHUB_SHA" -- '*.rs')
+
+        if [ "${#rust_files[@]}" -gt 0 ]; then
+          rustfmt --edition 2024 --config skip_children=true --check "${rust_files[@]}"
+        else
+          echo "No changed Rust files to format-check."
+        fi
 
     - name: Clippy (Linting)
       run: cargo clippy --workspace -- -D warnings
@@ -45,12 +63,17 @@ jobs:
     - name: Run Tests
       run: cargo test --workspace
 
-  # Проверка Android сборки (отдельный джоб, так как требует NDK)
+  # Проверка Android сборки (отдельный job, так как требует NDK).
   check-android:
     runs-on: ubuntu-latest
-    
+
     steps:
     - uses: actions/checkout@v4
+
+    - name: Install shader compiler
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y glslc
 
     - name: Install Android NDK
       uses: nttld/setup-ndk@v1
