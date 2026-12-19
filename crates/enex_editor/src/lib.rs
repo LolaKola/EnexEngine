@@ -328,7 +328,32 @@ impl EditorRuntime {
             let context = self.context.as_ref().context("Vulkan context отсутствует")?;
             context.wait_idle();
             let swapchain = self.swapchain.as_mut().context("Swapchain отсутствует")?;
+            let old_format = swapchain.format;
             swapchain.recreate(context, self.size.0, self.size.1)?;
+
+            // После ожидания GPU пересоздаём depth images под новый размер swapchain.
+            let allocator = self.allocator.as_mut().context("GPU allocator отсутствует")?;
+            for depth in &mut self.depth_buffers {
+                depth.destroy(context, allocator);
+            }
+            self.depth_buffers.clear();
+            for _ in &swapchain.images {
+                self.depth_buffers.push(DepthBuffer::new(
+                    context,
+                    allocator,
+                    swapchain.extent.width,
+                    swapchain.extent.height,
+                )?);
+            }
+
+            // Новый формат swapchain требует нового graphics pipeline.
+            if old_format != swapchain.format {
+                if let Some(pipeline) = self.mesh_pipeline.take() {
+                    pipeline.destroy(context);
+                }
+                self.mesh_pipeline = Some(create_mesh_pipeline(context, swapchain.format)?);
+            }
+
             self.renderer
                 .as_mut()
                 .context("Egui renderer отсутствует")?
