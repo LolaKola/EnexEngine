@@ -84,13 +84,15 @@ impl Texture {
                 ctx,
                 cmd,
                 image,
-                0,
-                vk::ImageLayout::UNDEFINED,
-                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                vk::AccessFlags::empty(),
-                vk::AccessFlags::TRANSFER_WRITE,
-                vk::PipelineStageFlags::TOP_OF_PIPE,
-                vk::PipelineStageFlags::TRANSFER,
+                MipBarrierDesc {
+                    mip: 0,
+                    old_layout: vk::ImageLayout::UNDEFINED,
+                    new_layout: vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    src_access: vk::AccessFlags::empty(),
+                    dst_access: vk::AccessFlags::TRANSFER_WRITE,
+                    src_stage: vk::PipelineStageFlags::TOP_OF_PIPE,
+                    dst_stage: vk::PipelineStageFlags::TRANSFER,
+                },
             );
 
             let copy = vk::BufferImageCopy {
@@ -130,25 +132,29 @@ impl Texture {
                     ctx,
                     cmd,
                     image,
-                    mip - 1,
-                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                    vk::AccessFlags::TRANSFER_WRITE,
-                    vk::AccessFlags::TRANSFER_READ,
-                    vk::PipelineStageFlags::TRANSFER,
-                    vk::PipelineStageFlags::TRANSFER,
+                    MipBarrierDesc {
+                        mip: mip - 1,
+                        old_layout: vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        new_layout: vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                        src_access: vk::AccessFlags::TRANSFER_WRITE,
+                        dst_access: vk::AccessFlags::TRANSFER_READ,
+                        src_stage: vk::PipelineStageFlags::TRANSFER,
+                        dst_stage: vk::PipelineStageFlags::TRANSFER,
+                    },
                 );
                 mip_barrier(
                     ctx,
                     cmd,
                     image,
-                    mip,
-                    vk::ImageLayout::UNDEFINED,
-                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                    vk::AccessFlags::empty(),
-                    vk::AccessFlags::TRANSFER_WRITE,
-                    vk::PipelineStageFlags::TOP_OF_PIPE,
-                    vk::PipelineStageFlags::TRANSFER,
+                    MipBarrierDesc {
+                        mip: mip,
+                        old_layout: vk::ImageLayout::UNDEFINED,
+                        new_layout: vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        src_access: vk::AccessFlags::empty(),
+                        dst_access: vk::AccessFlags::TRANSFER_WRITE,
+                        src_stage: vk::PipelineStageFlags::TOP_OF_PIPE,
+                        dst_stage: vk::PipelineStageFlags::TRANSFER,
+                    },
                 );
 
                 let blit = vk::ImageBlit {
@@ -196,13 +202,15 @@ impl Texture {
                     ctx,
                     cmd,
                     image,
-                    mip - 1,
-                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                    vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                    vk::AccessFlags::TRANSFER_READ,
-                    vk::AccessFlags::SHADER_READ,
-                    vk::PipelineStageFlags::TRANSFER,
-                    vk::PipelineStageFlags::FRAGMENT_SHADER,
+                    MipBarrierDesc {
+                        mip: mip - 1,
+                        old_layout: vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                        new_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                        src_access: vk::AccessFlags::TRANSFER_READ,
+                        dst_access: vk::AccessFlags::SHADER_READ,
+                        src_stage: vk::PipelineStageFlags::TRANSFER,
+                        dst_stage: vk::PipelineStageFlags::FRAGMENT_SHADER,
+                    },
                 );
             }
 
@@ -211,13 +219,15 @@ impl Texture {
                 ctx,
                 cmd,
                 image,
-                mip_levels - 1,
-                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                vk::AccessFlags::TRANSFER_WRITE,
-                vk::AccessFlags::SHADER_READ,
-                vk::PipelineStageFlags::TRANSFER,
-                vk::PipelineStageFlags::FRAGMENT_SHADER,
+                MipBarrierDesc {
+                    mip: mip_levels - 1,
+                    old_layout: vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    new_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    src_access: vk::AccessFlags::TRANSFER_WRITE,
+                    dst_access: vk::AccessFlags::SHADER_READ,
+                    src_stage: vk::PipelineStageFlags::TRANSFER,
+                    dst_stage: vk::PipelineStageFlags::FRAGMENT_SHADER,
+                },
             );
         })?;
         staging.destroy(ctx, allocator);
@@ -274,30 +284,35 @@ impl Texture {
     }
 }
 
-/// Барьер для одного mip-уровня
+/// Описание перехода одного mip-уровня между состояниями Vulkan.
+struct MipBarrierDesc {
+    mip: u32,
+    old_layout: vk::ImageLayout,
+    new_layout: vk::ImageLayout,
+    src_access: vk::AccessFlags,
+    dst_access: vk::AccessFlags,
+    src_stage: vk::PipelineStageFlags,
+    dst_stage: vk::PipelineStageFlags,
+}
+
+/// Барьер для одного mip-уровня.
 fn mip_barrier(
     ctx: &VkContext,
     cmd: vk::CommandBuffer,
     image: vk::Image,
-    mip: u32,
-    old: vk::ImageLayout,
-    new: vk::ImageLayout,
-    src: vk::AccessFlags,
-    dst: vk::AccessFlags,
-    src_stage: vk::PipelineStageFlags,
-    dst_stage: vk::PipelineStageFlags,
+    desc: MipBarrierDesc,
 ) {
     let barrier = vk::ImageMemoryBarrier::default()
-        .old_layout(old)
-        .new_layout(new)
-        .src_access_mask(src)
-        .dst_access_mask(dst)
+        .old_layout(desc.old_layout)
+        .new_layout(desc.new_layout)
+        .src_access_mask(desc.src_access)
+        .dst_access_mask(desc.dst_access)
         .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
         .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
         .image(image)
         .subresource_range(vk::ImageSubresourceRange {
             aspect_mask: vk::ImageAspectFlags::COLOR,
-            base_mip_level: mip,
+            base_mip_level: desc.mip,
             level_count: 1,
             base_array_layer: 0,
             layer_count: 1,
@@ -305,8 +320,8 @@ fn mip_barrier(
     unsafe {
         ctx.device.cmd_pipeline_barrier(
             cmd,
-            src_stage,
-            dst_stage,
+            desc.src_stage,
+            desc.dst_stage,
             vk::DependencyFlags::empty(),
             &[],
             &[],
